@@ -7,7 +7,7 @@ license: Apache-2.0
 fingerprint:
   README.md: bafybeihppqns2lwn5vehtqh2wu4tjyf76dbzxc26nlfws4sc5hcbjbalma
 fingerprint_ignore_patterns: []
-agent: valory/mech:0.1.0:bafybeifykt7ks47tzg7mhf6sglxiz72ugtczosurljvt2si3svqaoqfdmq
+agent: valory/mech:0.1.0:bafybeibrooawuwfunwmvmk2hnfgqwkwsplspzsn6x7daj6ilzdajkclivy
 number_of_agents: 4
 deployment:
   agent:
@@ -265,6 +265,9 @@ type: skill
         base_ledger_rpc: ${BASE_LEDGER_RPC_0:str:http://host.docker.internal:8545}
         optimism_ledger_rpc: ${OPTIMISM_LEDGER_RPC_0:str:http://host.docker.internal:8545}
         robinhood_ledger_rpc: ${ROBINHOOD_LEDGER_RPC_0:str:http://host.docker.internal:8545}
+        arbitrum_ledger_rpc: ${ARBITRUM_LEDGER_RPC_0:str:http://host.docker.internal:8545}
+        celo_ledger_rpc: ${CELO_LEDGER_RPC_0:str:http://host.docker.internal:8545}
+        ethereum_ledger_rpc: ${ETHEREUM_LEDGER_RPC_0:str:http://host.docker.internal:8545}
 1:
   models:
     params:
@@ -295,6 +298,9 @@ type: skill
         base_ledger_rpc: ${BASE_LEDGER_RPC_1:str:http://host.docker.internal:8545}
         optimism_ledger_rpc: ${OPTIMISM_LEDGER_RPC_1:str:http://host.docker.internal:8545}
         robinhood_ledger_rpc: ${ROBINHOOD_LEDGER_RPC_1:str:http://host.docker.internal:8545}
+        arbitrum_ledger_rpc: ${ARBITRUM_LEDGER_RPC_1:str:http://host.docker.internal:8545}
+        celo_ledger_rpc: ${CELO_LEDGER_RPC_1:str:http://host.docker.internal:8545}
+        ethereum_ledger_rpc: ${ETHEREUM_LEDGER_RPC_1:str:http://host.docker.internal:8545}
 2:
   models:
     params:
@@ -325,6 +331,9 @@ type: skill
         base_ledger_rpc: ${BASE_LEDGER_RPC_2:str:http://host.docker.internal:8545}
         optimism_ledger_rpc: ${OPTIMISM_LEDGER_RPC_2:str:http://host.docker.internal:8545}
         robinhood_ledger_rpc: ${ROBINHOOD_LEDGER_RPC_2:str:http://host.docker.internal:8545}
+        arbitrum_ledger_rpc: ${ARBITRUM_LEDGER_RPC_2:str:http://host.docker.internal:8545}
+        celo_ledger_rpc: ${CELO_LEDGER_RPC_2:str:http://host.docker.internal:8545}
+        ethereum_ledger_rpc: ${ETHEREUM_LEDGER_RPC_2:str:http://host.docker.internal:8545}
 3:
   models:
     params:
@@ -355,6 +364,9 @@ type: skill
         base_ledger_rpc: ${BASE_LEDGER_RPC_3:str:http://host.docker.internal:8545}
         optimism_ledger_rpc: ${OPTIMISM_LEDGER_RPC_3:str:http://host.docker.internal:8545}
         robinhood_ledger_rpc: ${ROBINHOOD_LEDGER_RPC_3:str:http://host.docker.internal:8545}
+        arbitrum_ledger_rpc: ${ARBITRUM_LEDGER_RPC_3:str:http://host.docker.internal:8545}
+        celo_ledger_rpc: ${CELO_LEDGER_RPC_3:str:http://host.docker.internal:8545}
+        ethereum_ledger_rpc: ${ETHEREUM_LEDGER_RPC_3:str:http://host.docker.internal:8545}
 ---
 public_id: valory/ledger:0.19.0
 type: connection
@@ -386,6 +398,21 @@ type: connection
         chain_id: ${ROBINHOOD_LEDGER_CHAIN_ID:int:4663}
         poa_chain: ${ROBINHOOD_LEDGER_IS_POA_CHAIN:bool:false}
         default_gas_price_strategy: ${ROBINHOOD_LEDGER_PRICING:str:eip1559}
+      arbitrum:
+        address: ${ARBITRUM_LEDGER_RPC_0:str:http://host.docker.internal:8545}
+        chain_id: ${ARBITRUM_LEDGER_CHAIN_ID:int:42161}
+        poa_chain: ${ARBITRUM_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${ARBITRUM_LEDGER_PRICING:str:eip1559}
+      celo:
+        address: ${CELO_LEDGER_RPC_0:str:http://host.docker.internal:8545}
+        chain_id: ${CELO_LEDGER_CHAIN_ID:int:42220}
+        poa_chain: ${CELO_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${CELO_LEDGER_PRICING:str:eip1559}
+      ethereum:
+        address: ${ETHEREUM_LEDGER_RPC_0:str:http://host.docker.internal:8545}
+        chain_id: ${ETHEREUM_LEDGER_CHAIN_ID:int:1}
+        poa_chain: ${ETHEREUM_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${ETHEREUM_LEDGER_PRICING:str:eip1559}
 1:
   config:
     ledger_apis:
@@ -414,6 +441,21 @@ type: connection
         chain_id: ${ROBINHOOD_LEDGER_CHAIN_ID:int:4663}
         poa_chain: ${ROBINHOOD_LEDGER_IS_POA_CHAIN:bool:false}
         default_gas_price_strategy: ${ROBINHOOD_LEDGER_PRICING:str:eip1559}
+      arbitrum:
+        address: ${ARBITRUM_LEDGER_RPC_1:str:http://host.docker.internal:8545}
+        chain_id: ${ARBITRUM_LEDGER_CHAIN_ID:int:42161}
+        poa_chain: ${ARBITRUM_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${ARBITRUM_LEDGER_PRICING:str:eip1559}
+      celo:
+        address: ${CELO_LEDGER_RPC_1:str:http://host.docker.internal:8545}
+        chain_id: ${CELO_LEDGER_CHAIN_ID:int:42220}
+        poa_chain: ${CELO_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${CELO_LEDGER_PRICING:str:eip1559}
+      ethereum:
+        address: ${ETHEREUM_LEDGER_RPC_1:str:http://host.docker.internal:8545}
+        chain_id: ${ETHEREUM_LEDGER_CHAIN_ID:int:1}
+        poa_chain: ${ETHEREUM_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${ETHEREUM_LEDGER_PRICING:str:eip1559}
 2:
   config:
     ledger_apis:
@@ -442,6 +484,21 @@ type: connection
         chain_id: ${ROBINHOOD_LEDGER_CHAIN_ID:int:4663}
         poa_chain: ${ROBINHOOD_LEDGER_IS_POA_CHAIN:bool:false}
         default_gas_price_strategy: ${ROBINHOOD_LEDGER_PRICING:str:eip1559}
+      arbitrum:
+        address: ${ARBITRUM_LEDGER_RPC_2:str:http://host.docker.internal:8545}
+        chain_id: ${ARBITRUM_LEDGER_CHAIN_ID:int:42161}
+        poa_chain: ${ARBITRUM_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${ARBITRUM_LEDGER_PRICING:str:eip1559}
+      celo:
+        address: ${CELO_LEDGER_RPC_2:str:http://host.docker.internal:8545}
+        chain_id: ${CELO_LEDGER_CHAIN_ID:int:42220}
+        poa_chain: ${CELO_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${CELO_LEDGER_PRICING:str:eip1559}
+      ethereum:
+        address: ${ETHEREUM_LEDGER_RPC_2:str:http://host.docker.internal:8545}
+        chain_id: ${ETHEREUM_LEDGER_CHAIN_ID:int:1}
+        poa_chain: ${ETHEREUM_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${ETHEREUM_LEDGER_PRICING:str:eip1559}
 3:
   config:
     ledger_apis:
@@ -470,6 +527,21 @@ type: connection
         chain_id: ${ROBINHOOD_LEDGER_CHAIN_ID:int:4663}
         poa_chain: ${ROBINHOOD_LEDGER_IS_POA_CHAIN:bool:false}
         default_gas_price_strategy: ${ROBINHOOD_LEDGER_PRICING:str:eip1559}
+      arbitrum:
+        address: ${ARBITRUM_LEDGER_RPC_3:str:http://host.docker.internal:8545}
+        chain_id: ${ARBITRUM_LEDGER_CHAIN_ID:int:42161}
+        poa_chain: ${ARBITRUM_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${ARBITRUM_LEDGER_PRICING:str:eip1559}
+      celo:
+        address: ${CELO_LEDGER_RPC_3:str:http://host.docker.internal:8545}
+        chain_id: ${CELO_LEDGER_CHAIN_ID:int:42220}
+        poa_chain: ${CELO_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${CELO_LEDGER_PRICING:str:eip1559}
+      ethereum:
+        address: ${ETHEREUM_LEDGER_RPC_3:str:http://host.docker.internal:8545}
+        chain_id: ${ETHEREUM_LEDGER_CHAIN_ID:int:1}
+        poa_chain: ${ETHEREUM_LEDGER_IS_POA_CHAIN:bool:false}
+        default_gas_price_strategy: ${ETHEREUM_LEDGER_PRICING:str:eip1559}
 ---
 public_id: valory/p2p_libp2p_client:0.1.0
 type: connection

@@ -9,12 +9,12 @@
         "connection/valory/websocket_client/0.1.0": "bafybeid4cnbjpmzcsw3usg7umufgqyod2u3xfw5uso3vukt3n5hfuxvdea",
         "skill/valory/contract_subscription/0.1.0": "bafybeihx2bwwjybyudaovhww2fhg45nlfxs7no6d4dvvmcgpha2y2sa4sm",
         "skill/valory/delivery_rate_abci/0.1.0": "bafybeic4wocghv2hraf7nucbgmdby6onqa62qyapfx6q5w5qxwa5luskta",
-        "skill/valory/mech_abci/0.1.0": "bafybeidy737shvzq2qg2z5iaomgkhuiafuhwduv3hbpb3d72arhi2po47e",
-        "skill/valory/task_execution/0.1.0": "bafybeieh333jz4jjpsw75rupo3ocapgreftp7qdwkwbfum22vevaqesqri",
-        "skill/valory/task_submission_abci/0.1.0": "bafybeihq5har5lakfwig5tkbcuc2ebui66mgctrk2oeuiliur4alfe44fm",
+        "skill/valory/mech_abci/0.1.0": "bafybeigy2yq67qwyinvx6wyjjk7ryuigrd55hh7uanb5e5vgwppry4lqje",
+        "skill/valory/task_execution/0.1.0": "bafybeihv23ln2stir3j2klzrpd57e4pkoba6bnhczvheo7jvzs4zjtxatu",
+        "skill/valory/task_submission_abci/0.1.0": "bafybeiejjw2qt5smazwighjfvqpp4bhqj4xis6gsjqduhw6fsoyg77jbty",
         "skill/valory/websocket_client/0.1.0": "bafybeih6frksod5i3nuxhqqolkmswn64227a66hh6c7bqss6owiv6tmaaa",
-        "agent/valory/mech/0.1.0": "bafybeifykt7ks47tzg7mhf6sglxiz72ugtczosurljvt2si3svqaoqfdmq",
-        "service/valory/mech/0.1.0": "bafybeifx4djpjcvg6auusvjbyk4b47widwlui6354noa5264n4v5unxcey"
+        "agent/valory/mech/0.1.0": "bafybeibrooawuwfunwmvmk2hnfgqwkwsplspzsn6x7daj6ilzdajkclivy",
+        "service/valory/mech/0.1.0": "bafybeiax5egsa2irco7sjcysr6fkevfj53u5rhjk33ygqroxdyu4764tta"
     },
     "third_party": {
         "protocol/open_aea/signing/1.0.0": "bafybeifsjmldwyki3beqyvdt5lzenrg6wyrqaar5plc5rpnvtc4zlentye",

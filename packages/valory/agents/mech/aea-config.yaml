@@ -43,11 +43,11 @@ skills:
 - valory/abstract_round_abci:0.1.0:bafybeidvedqepygcbmztrglxlxq2tpbfwnnwjpzenjhx6zrrxbu6nloxe4
 - valory/contract_subscription:0.1.0:bafybeihx2bwwjybyudaovhww2fhg45nlfxs7no6d4dvvmcgpha2y2sa4sm
 - valory/delivery_rate_abci:0.1.0:bafybeic4wocghv2hraf7nucbgmdby6onqa62qyapfx6q5w5qxwa5luskta
-- valory/mech_abci:0.1.0:bafybeidy737shvzq2qg2z5iaomgkhuiafuhwduv3hbpb3d72arhi2po47e
+- valory/mech_abci:0.1.0:bafybeigy2yq67qwyinvx6wyjjk7ryuigrd55hh7uanb5e5vgwppry4lqje
 - valory/registration_abci:0.1.0:bafybeighv2nsflckd2yn5vbi7r2jquv3przolw6ghqkpklbgby3gtmgohm
 - valory/reset_pause_abci:0.1.0:bafybeiabponbevtbzdwppwf2trf6fve7ru2qyrbfxzjo3y5gipo4ylpxiq
-- valory/task_execution:0.1.0:bafybeieh333jz4jjpsw75rupo3ocapgreftp7qdwkwbfum22vevaqesqri
-- valory/task_submission_abci:0.1.0:bafybeihq5har5lakfwig5tkbcuc2ebui66mgctrk2oeuiliur4alfe44fm
+- valory/task_execution:0.1.0:bafybeihv23ln2stir3j2klzrpd57e4pkoba6bnhczvheo7jvzs4zjtxatu
+- valory/task_submission_abci:0.1.0:bafybeiejjw2qt5smazwighjfvqpp4bhqj4xis6gsjqduhw6fsoyg77jbty
 - valory/termination_abci:0.1.0:bafybeifqg3ourob3lyx7j3okqbsb5mi6lgqx2jyygfbgevlggpi2itd5vm
 - valory/transaction_settlement_abci:0.1.0:bafybeiamnm26osevzjawbjx3rabeibnbkptdckadlucz6ef5u4jtgtlzc4
 - valory/websocket_client:0.1.0:bafybeih6frksod5i3nuxhqqolkmswn64227a66hh6c7bqss6owiv6tmaaa
@@ -266,6 +266,9 @@ models:
       preimage_sweep_interval: ${float:3600.0}
       optimism_ledger_rpc: ${str:http://localhost:8545}
       robinhood_ledger_rpc: ${str:http://localhost:8545}
+      arbitrum_ledger_rpc: ${str:http://localhost:8545}
+      celo_ledger_rpc: ${str:http://localhost:8545}
+      ethereum_ledger_rpc: ${str:http://localhost:8545}
 ---
 public_id: valory/ledger:0.19.0
 type: connection
@@ -294,6 +297,21 @@ config:
     robinhood:
       address: ${str:http://localhost:8545}
       chain_id: ${int:4663}
+      poa_chain: ${bool:false}
+      default_gas_price_strategy: ${str:eip1559}
+    arbitrum:
+      address: ${str:http://localhost:8545}
+      chain_id: ${int:42161}
+      poa_chain: ${bool:false}
+      default_gas_price_strategy: ${str:eip1559}
+    celo:
+      address: ${str:http://localhost:8545}
+      chain_id: ${int:42220}
+      poa_chain: ${bool:false}
+      default_gas_price_strategy: ${str:eip1559}
+    ethereum:
+      address: ${str:http://localhost:8545}
+      chain_id: ${int:1}
       poa_chain: ${bool:false}
       default_gas_price_strategy: ${str:eip1559}
 ---

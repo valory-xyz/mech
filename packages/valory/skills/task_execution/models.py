@@ -328,6 +328,9 @@ class Params(Model):
         self.base_ledger_rpc: str = kwargs.pop("base_ledger_rpc", "")
         self.optimism_ledger_rpc: str = kwargs.pop("optimism_ledger_rpc", "")
         self.robinhood_ledger_rpc: str = kwargs.pop("robinhood_ledger_rpc", "")
+        self.arbitrum_ledger_rpc: str = kwargs.pop("arbitrum_ledger_rpc", "")
+        self.celo_ledger_rpc: str = kwargs.pop("celo_ledger_rpc", "")
+        self.ethereum_ledger_rpc: str = kwargs.pop("ethereum_ledger_rpc", "")
         # Dual-purpose gate: controls BOTH offchain-request ingress AND
         # egress to the predict-api events endpoint (settlement writes for
         # both offchain-settled AND on-chain-settled requests). A mech is
