@@ -1187,6 +1187,9 @@ def test_fetch_offchain_request_info_not_found(
         ("base", "http://base-rpc", 8453),
         ("optimism", "http://optimism-rpc", 10),
         ("robinhood", "http://robinhood-rpc", 4663),
+        ("arbitrum", "http://arbitrum-rpc", 42161),
+        ("celo", "http://celo-rpc", 42220),
+        ("ethereum", "http://ethereum-rpc", 1),
     ],
 )
 def test_get_ledger_settings_supported_chains(
@@ -1218,8 +1221,8 @@ def test_get_ledger_settings_unsupported_chain(
     monkeypatch.setattr(mh, "start_prometheus_server", MagicMock())
     mh.setup()
 
-    handler_context.params.default_chain_id = "arbitrum"
-    handler_context.params.arbitrum_ledger_rpc = "http://arbitrum-rpc"
+    handler_context.params.default_chain_id = "mode"
+    handler_context.params.mode_ledger_rpc = "http://mode-rpc"
     settings = mh._get_ledger_settings()
 
     assert settings["status"] == "unavailable"

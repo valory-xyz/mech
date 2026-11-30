@@ -617,6 +617,9 @@ class ChainId(int, Enum):
     BASE = 8453
     OPTIMISM = 10
     ROBINHOOD = 4663
+    ARBITRUM = 42161
+    CELO = 42220
+    ETHEREUM = 1
 
 
 class BodyKey(str, Enum):
