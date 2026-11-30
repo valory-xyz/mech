@@ -13,8 +13,8 @@
         "skill/valory/task_execution/0.1.0": "bafybeihv23ln2stir3j2klzrpd57e4pkoba6bnhczvheo7jvzs4zjtxatu",
         "skill/valory/task_submission_abci/0.1.0": "bafybeiejjw2qt5smazwighjfvqpp4bhqj4xis6gsjqduhw6fsoyg77jbty",
         "skill/valory/websocket_client/0.1.0": "bafybeih6frksod5i3nuxhqqolkmswn64227a66hh6c7bqss6owiv6tmaaa",
-        "agent/valory/mech/0.1.0": "bafybeibrooawuwfunwmvmk2hnfgqwkwsplspzsn6x7daj6ilzdajkclivy",
-        "service/valory/mech/0.1.0": "bafybeiax5egsa2irco7sjcysr6fkevfj53u5rhjk33ygqroxdyu4764tta"
+        "agent/valory/mech/0.1.0": "bafybeid45ndsfowq3aypdjgjv6mlytvzhzepo6f722kyeeu57np4tw2cya",
+        "service/valory/mech/0.1.0": "bafybeigmhnduxv6kl6jpwjfzyqhxdjdh6tbmuojo5slppydczuafic7i44"
     },
     "third_party": {
         "protocol/open_aea/signing/1.0.0": "bafybeifsjmldwyki3beqyvdt5lzenrg6wyrqaar5plc5rpnvtc4zlentye",

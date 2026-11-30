@@ -7,7 +7,7 @@ license: Apache-2.0
 fingerprint:
   README.md: bafybeihppqns2lwn5vehtqh2wu4tjyf76dbzxc26nlfws4sc5hcbjbalma
 fingerprint_ignore_patterns: []
-agent: valory/mech:0.1.0:bafybeibrooawuwfunwmvmk2hnfgqwkwsplspzsn6x7daj6ilzdajkclivy
+agent: valory/mech:0.1.0:bafybeid45ndsfowq3aypdjgjv6mlytvzhzepo6f722kyeeu57np4tw2cya
 number_of_agents: 4
 deployment:
   agent:
@@ -413,6 +413,9 @@ type: connection
         chain_id: ${ETHEREUM_LEDGER_CHAIN_ID:int:1}
         poa_chain: ${ETHEREUM_LEDGER_IS_POA_CHAIN:bool:false}
         default_gas_price_strategy: ${ETHEREUM_LEDGER_PRICING:str:eip1559}
+        gas_price_strategies:
+          eip1559:
+            max_gas_fast: ${ETHEREUM_LEDGER_MAX_GAS_FAST:int:20}
 1:
   config:
     ledger_apis:
@@ -456,6 +459,9 @@ type: connection
         chain_id: ${ETHEREUM_LEDGER_CHAIN_ID:int:1}
         poa_chain: ${ETHEREUM_LEDGER_IS_POA_CHAIN:bool:false}
         default_gas_price_strategy: ${ETHEREUM_LEDGER_PRICING:str:eip1559}
+        gas_price_strategies:
+          eip1559:
+            max_gas_fast: ${ETHEREUM_LEDGER_MAX_GAS_FAST:int:20}
 2:
   config:
     ledger_apis:
@@ -499,6 +505,9 @@ type: connection
         chain_id: ${ETHEREUM_LEDGER_CHAIN_ID:int:1}
         poa_chain: ${ETHEREUM_LEDGER_IS_POA_CHAIN:bool:false}
         default_gas_price_strategy: ${ETHEREUM_LEDGER_PRICING:str:eip1559}
+        gas_price_strategies:
+          eip1559:
+            max_gas_fast: ${ETHEREUM_LEDGER_MAX_GAS_FAST:int:20}
 3:
   config:
     ledger_apis:
@@ -542,6 +551,9 @@ type: connection
         chain_id: ${ETHEREUM_LEDGER_CHAIN_ID:int:1}
         poa_chain: ${ETHEREUM_LEDGER_IS_POA_CHAIN:bool:false}
         default_gas_price_strategy: ${ETHEREUM_LEDGER_PRICING:str:eip1559}
+        gas_price_strategies:
+          eip1559:
+            max_gas_fast: ${ETHEREUM_LEDGER_MAX_GAS_FAST:int:20}
 ---
 public_id: valory/p2p_libp2p_client:0.1.0
 type: connection
