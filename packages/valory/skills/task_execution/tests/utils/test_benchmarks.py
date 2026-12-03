@@ -219,7 +219,7 @@ class TestTokenCounterCallbackCall:
         cb = TokenCounterCallback()
         cb(model, _dummy_counter, input_tokens=10, output_tokens=10)
         assert cb.cost_dict["unpriced_calls"] == 1
-        assert cb.cost_dict["total_tokens"] == 0
+        assert cb.cost_dict["total_tokens"] == 20
         assert cb.cost_dict["total_cost"] == 0
 
     def test_gemini_flash_lite_tokens_are_counted_at_its_listed_price(self) -> None:
@@ -237,31 +237,92 @@ class TestTokenCounterCallbackCall:
         assert cb.cost_dict["output_cost"] == pytest.approx(0.0025 * 0.4)
         assert cb.cost_dict["total_cost"] == pytest.approx(0.0006 + 0.001)
 
-    def test_unpriced_model_counts_nothing_and_warns(self, caplog) -> None:  # type: ignore
-        """An unpriced model never raises; without a reported cost it leaves the tally at zero."""
+    def test_unpriced_model_counts_no_cost_and_warns(self, caplog) -> None:  # type: ignore
+        """An unpriced model never raises; without a reported cost it adds tokens and no cost."""
         cb = TokenCounterCallback()
         with caplog.at_level(logging.WARNING):
-            cb("unknown-model-xyz", _dummy_counter, input_tokens=10, output_tokens=10)
+            cb("unknown-model-xyz", _dummy_counter, input_tokens=10, output_tokens=7)
         assert cb.actual_model == "unknown-model-xyz"
         assert cb.cost_dict["total_cost"] == 0
-        assert cb.cost_dict["total_tokens"] == 0
+        assert cb.cost_dict["input_tokens"] == 10
+        assert cb.cost_dict["output_tokens"] == 7
+        assert cb.cost_dict["total_tokens"] == 17
         assert cb.cost_dict["unpriced_calls"] == 1
         assert "not in the price table" in caplog.text
 
-    def test_unpriced_model_counts_only_its_reported_cost(self) -> None:
-        """An unpriced model with a provider-reported cost adds exactly that cost, no tokens."""
+    def test_unpriced_model_costs_only_its_reported_cost(self) -> None:
+        """An unpriced model with a provider-reported cost adds that cost and its tokens."""
         cb = TokenCounterCallback()
         cb(
             "unknown-model-xyz",
             _dummy_counter,
             input_tokens=10,
-            output_tokens=10,
+            output_tokens=7,
             call_cost=0.02,
         )
         assert cb.cost_dict["extra_cost"] == pytest.approx(0.02)
         assert cb.cost_dict["total_cost"] == pytest.approx(0.02)
-        assert cb.cost_dict["total_tokens"] == 0
+        assert cb.cost_dict["input_cost"] == 0
+        assert cb.cost_dict["output_cost"] == 0
+        assert cb.cost_dict["input_tokens"] == 10
+        assert cb.cost_dict["output_tokens"] == 7
+        assert cb.cost_dict["total_tokens"] == 17
         assert cb.cost_dict["unpriced_calls"] == 0
+
+    def test_unpriced_model_tokens_add_up_over_calls(self) -> None:
+        """Each unpriced call adds its tokens to the same tally."""
+        cb = TokenCounterCallback()
+        for _ in range(2):
+            cb(
+                "unknown-model-xyz",
+                _dummy_counter,
+                input_tokens=10,
+                output_tokens=7,
+                call_cost=0.02,
+            )
+        assert cb.cost_dict["total_tokens"] == 34
+        assert cb.cost_dict["total_cost"] == pytest.approx(0.04)
+
+    def test_unpriced_model_with_one_count_keeps_the_other_at_zero(self) -> None:
+        """A count the tool did not pass stays 0."""
+        cb = TokenCounterCallback()
+        cb("unknown-model-xyz", _dummy_counter, input_tokens=10, call_cost=0.02)
+        assert cb.cost_dict["input_tokens"] == 10
+        assert cb.cost_dict["output_tokens"] == 0
+        assert cb.cost_dict["total_tokens"] == 10
+
+    def test_unpriced_model_prompt_is_not_counted(self) -> None:
+        """A prompt passed for counting is not run through the token counter."""
+
+        def counter(prompt: str, model: str) -> int:
+            raise AssertionError("the counter must not be called")
+
+        cb = TokenCounterCallback()
+        cb("unknown-model-xyz", counter, input_prompt="hello", call_cost=0.02)
+        assert cb.cost_dict["total_tokens"] == 0
+        assert cb.cost_dict["total_cost"] == pytest.approx(0.02)
+
+    @pytest.mark.parametrize(
+        "tokens",
+        [
+            {"input_tokens": "many", "output_tokens": 7},
+            {"input_tokens": 10, "output_tokens": 1.5},
+            {"input_tokens": True, "output_tokens": 7},
+            {"input_tokens": 10, "output_tokens": -1},
+            {"input_tokens": None, "output_tokens": 7},
+        ],
+    )
+    def test_unpriced_model_with_unusable_tokens_keeps_its_cost(self, caplog, tokens) -> None:  # type: ignore
+        """Token counts that are not whole numbers are left out; the cost is still counted."""
+        cb = TokenCounterCallback()
+        with caplog.at_level(logging.WARNING):
+            cb("unknown-model-xyz", _dummy_counter, call_cost=0.02, **tokens)
+        assert cb.cost_dict["total_cost"] == pytest.approx(0.02)
+        assert cb.cost_dict["input_tokens"] == 0
+        assert cb.cost_dict["output_tokens"] == 0
+        assert cb.cost_dict["total_tokens"] == 0
+        assert "Ignoring unusable token counts" in caplog.text
+        assert "Error in TokenCounterCallback" not in caplog.text
 
     def test_priced_call_after_an_unpriced_one_keeps_the_tally_marked_incomplete(
         self,
@@ -271,7 +332,7 @@ class TestTokenCounterCallbackCall:
         cb("unknown-model-xyz", _dummy_counter, input_tokens=10, output_tokens=10)
         cb(MODEL, _dummy_counter, input_tokens=1000, output_tokens=1000)
         priced = TokenCounterCallback.TOKEN_PRICES[MODEL]
-        assert cb.cost_dict["total_tokens"] == 2000
+        assert cb.cost_dict["total_tokens"] == 2020
         assert cb.cost_dict["total_cost"] == pytest.approx(
             priced["input"] + priced["output"]
         )
@@ -283,6 +344,8 @@ class TestTokenCounterCallbackCall:
         with caplog.at_level(logging.ERROR):
             cb("unknown-model-xyz", _dummy_counter, input_tokens=10, call_cost="free")
         assert cb.cost_dict["total_cost"] == 0
+        assert cb.cost_dict["total_tokens"] == 0
+        assert cb.cost_dict["unpriced_calls"] == 0
         assert "Error in TokenCounterCallback" in caplog.text
 
     def test_exception_in_calculate_cost_is_caught(self, caplog) -> None:  # type: ignore
