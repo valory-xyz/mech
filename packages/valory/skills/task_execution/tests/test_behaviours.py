@@ -5962,6 +5962,22 @@ def test_price_treats_an_unpriced_only_run_as_not_measured(
     assert behaviour._price_done_task(floored, 70) == 30
 
 
+def test_price_of_an_unpriced_run_with_a_reported_cost_ignores_its_tokens(
+    behaviour: Any, params_stub: Any
+) -> None:
+    """The tokens of an unpriced model do not change what its reported cost is charged."""
+    _set_price_params(params_stub, decimals=6, fixed=12_000, fee_bp=1500)
+    prices = []
+    for tokens in ({}, {"input_tokens": 1_200, "output_tokens": 340}):
+        callback = beh_mod.TokenCounterCallback()
+        callback("unknown-model-xyz", lambda text, model: 0, call_cost=0.02, **tokens)
+        task = _priced_task(cost_dict=callback.cost_dict)
+        prices.append(behaviour._price_done_task(task, CAP_ONE_USD_6DEC))
+    assert callback.cost_dict["total_tokens"] == 1_540
+    # (20_000 + 12_000) * 10_000 / 8_500 = 37_647.05 -> 37_648
+    assert prices == [37_648, 37_648]
+
+
 def test_price_treats_a_partly_unpriced_run_as_not_measured(
     behaviour: Any, params_stub: Any
 ) -> None:

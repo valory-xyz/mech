@@ -43,11 +43,11 @@ skills:
 - valory/abstract_round_abci:0.1.0:bafybeidvedqepygcbmztrglxlxq2tpbfwnnwjpzenjhx6zrrxbu6nloxe4
 - valory/contract_subscription:0.1.0:bafybeihx2bwwjybyudaovhww2fhg45nlfxs7no6d4dvvmcgpha2y2sa4sm
 - valory/delivery_rate_abci:0.1.0:bafybeic4wocghv2hraf7nucbgmdby6onqa62qyapfx6q5w5qxwa5luskta
-- valory/mech_abci:0.1.0:bafybeigy2yq67qwyinvx6wyjjk7ryuigrd55hh7uanb5e5vgwppry4lqje
+- valory/mech_abci:0.1.0:bafybeibkwytanjic3z7kl4txdbvxmpcjbcvmeblvig5lc4mmrpai2fi5ty
 - valory/registration_abci:0.1.0:bafybeighv2nsflckd2yn5vbi7r2jquv3przolw6ghqkpklbgby3gtmgohm
 - valory/reset_pause_abci:0.1.0:bafybeiabponbevtbzdwppwf2trf6fve7ru2qyrbfxzjo3y5gipo4ylpxiq
-- valory/task_execution:0.1.0:bafybeihv23ln2stir3j2klzrpd57e4pkoba6bnhczvheo7jvzs4zjtxatu
-- valory/task_submission_abci:0.1.0:bafybeiejjw2qt5smazwighjfvqpp4bhqj4xis6gsjqduhw6fsoyg77jbty
+- valory/task_execution:0.1.0:bafybeihcdsl7dg75hqq6xrdi3dcuugvz7srmjaw46xqosd2f3gayxty2za
+- valory/task_submission_abci:0.1.0:bafybeibm757g3h7ucxum7sl4ofbozre7pl4q6e2nu3mgjde5xnexlwrkny
 - valory/termination_abci:0.1.0:bafybeifqg3ourob3lyx7j3okqbsb5mi6lgqx2jyygfbgevlggpi2itd5vm
 - valory/transaction_settlement_abci:0.1.0:bafybeiamnm26osevzjawbjx3rabeibnbkptdckadlucz6ef5u4jtgtlzc4
 - valory/websocket_client:0.1.0:bafybeih6frksod5i3nuxhqqolkmswn64227a66hh6c7bqss6owiv6tmaaa
