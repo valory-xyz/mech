@@ -22,6 +22,8 @@ import logging
 from typing import Any, Callable, Dict, Optional, Union
 
 PRICE_NUM_TOKENS = 1000
+# The token counts a tool passes as numbers, kept for a model without a price.
+REPORTED_TOKEN_KEYS = ("input_tokens", "output_tokens")
 
 
 class TokenCounterCallback:
@@ -30,7 +32,7 @@ class TokenCounterCallback:
     # USD per 1k tokens, from each vendor's price page. Every entry is sent
     # by a bundled tool, on the current tools or on a release still deployed;
     # a model must be added here before a tool starts sending it, or its
-    # tokens are not counted.
+    # tokens are counted without a price.
     TOKEN_PRICES = {
         # OpenAI list prices, developers.openai.com/api/docs/pricing
         "gpt-3.5-turbo": {"input": 0.0005, "output": 0.0015},
@@ -108,17 +110,43 @@ class TokenCounterCallback:
         self.cost_dict[token_key] += tokens
         self.cost_dict[f"{tokens_type}_cost"] += cost
 
-    def _record_unpriced_model(self, model: str, call_cost: Any) -> None:
+    def _count_reported_tokens(self, **kwargs: Any) -> None:
+        """Add the token counts a tool passed as numbers, without any cost.
+
+        Only ``input_tokens`` and ``output_tokens`` are read. A prompt passed
+        for counting is not counted: the token counter may not know the model.
+        Counts that are not whole numbers from 0 are left out together.
+
+        :param kwargs: the callback's keyword arguments.
+        """
+        counts = {key: kwargs.get(key, 0) for key in REPORTED_TOKEN_KEYS}
+        if any(
+            isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0
+            for tokens in counts.values()
+        ):
+            logging.warning(f"Ignoring unusable token counts {counts!r}.")
+            return
+        for key, tokens in counts.items():
+            self.cost_dict[key] += tokens
+        self.cost_dict["total_tokens"] = (
+            self.cost_dict["input_tokens"] + self.cost_dict["output_tokens"]
+        )
+
+    def _record_unpriced_model(
+        self, model: str, call_cost: Any = None, **kwargs: Any
+    ) -> None:
         """Account for a call to a model the price table does not carry.
 
-        Only the provider-reported ``call_cost`` is counted; the tokens are
-        not. A call that reports no cost is counted in ``unpriced_calls``
-        instead, which marks the whole tally as incomplete so the request
-        is charged the tool floor, or the least the mech accepts for the tool,
-        rather than the partial sum.
+        The provider-reported ``call_cost`` is the only cost counted. The
+        token counts the tool passed are added to the tally, so the delivery
+        reports the usage, and add nothing to the cost. A call that reports no
+        cost is counted in ``unpriced_calls``, which marks the whole tally as
+        incomplete so the request is charged the tool floor, or the least the
+        mech accepts for the tool, rather than the partial sum.
 
         :param model: the unpriced model identifier.
         :param call_cost: the provider-reported cost in USD, if any.
+        :param kwargs: the callback's other keyword arguments.
         """
         if call_cost is not None and float(call_cost) > 0:
             self.cost_dict["extra_cost"] += float(call_cost)
@@ -131,12 +159,13 @@ class TokenCounterCallback:
                 f"Model {model} is not in the price table; counting only its "
                 f"reported cost of {float(call_cost)} USD."
             )
-            return
-        self.cost_dict["unpriced_calls"] += 1
-        logging.warning(
-            f"Model {model} is not in the price table and reported no cost; "
-            "its tokens are not counted and the request's cost is incomplete."
-        )
+        else:
+            self.cost_dict["unpriced_calls"] += 1
+            logging.warning(
+                f"Model {model} is not in the price table and reported no cost; "
+                "its tokens add no cost and the request's cost is incomplete."
+            )
+        self._count_reported_tokens(**kwargs)
 
     def __call__(self, model: str, token_counter: Callable, **kwargs: Any) -> None:
         """Callback to count the number of tokens used in a generation.
@@ -149,7 +178,7 @@ class TokenCounterCallback:
         try:
             # Keys match the requested model id exactly, suffixes included.
             if model not in TokenCounterCallback.TOKEN_PRICES:
-                self._record_unpriced_model(model, kwargs.get("call_cost"))
+                self._record_unpriced_model(model, **kwargs)
                 return
             # Snapshot token costs before adding this call, so we can
             # compute the delta and derive extra_cost from call_cost.
