@@ -22,7 +22,6 @@ import logging
 from typing import Any, Callable, Dict, Optional, Union
 
 PRICE_NUM_TOKENS = 1000
-# The token counts a tool passes as numbers, kept for a model without a price.
 REPORTED_TOKEN_KEYS = ("input_tokens", "output_tokens")
 
 
@@ -137,12 +136,11 @@ class TokenCounterCallback:
     ) -> None:
         """Account for a call to a model the price table does not carry.
 
-        The provider-reported ``call_cost`` is the only cost counted. The
-        token counts the tool passed are added to the tally, so the delivery
-        reports the usage, and add nothing to the cost. A call that reports no
-        cost is counted in ``unpriced_calls``, which marks the whole tally as
-        incomplete so the request is charged the tool floor, or the least the
-        mech accepts for the tool, rather than the partial sum.
+        The provider-reported ``call_cost`` is the only cost counted. Token
+        counts are added without cost. A call that reports no cost is counted
+        in ``unpriced_calls``, which marks the whole tally as incomplete so the
+        request is charged the tool floor, or the least the mech accepts for
+        the tool, rather than the partial sum.
 
         :param model: the unpriced model identifier.
         :param call_cost: the provider-reported cost in USD, if any.
