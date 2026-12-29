@@ -120,6 +120,9 @@ MARKETPLACE_SCAN_HEAD = "marketplace_scan_head"
 # rather than skipped.
 SCAN_HEAD_LAG_BLOCKS = 5
 REQUEST_ID_TO_DELIVERY_RATE_INFO = "request_id_to_delivery_rate_info"
+# The request-body fields of a task: the raw on-chain pointer bytes and the
+# inline off-chain request JSON.
+REQUEST_BODY_KEYS = ("data", "ipfs_data")
 PREDICT_API_EVENTS = "predict_api_events"
 PREDICT_API_EVENT_TTL_SECONDS = 24 * 60 * 60
 # Shared-state keys owned by the MechHttpHandler (handlers.py); mirrored here
@@ -202,6 +205,9 @@ IPFS_MAX_TASK_BYTES = 1_048_576  # 1MB cap on attacker-controlled task payload
 # Cap on the ``prompt`` field of a predict-api event. Independent of the
 # ``max_prompt_bytes`` param, which bounds the prompt a request may carry.
 MAX_EVENT_PROMPT_BYTES = 100_000
+# Longest ``tool`` and ``model`` names accepted in the request metadata.
+MAX_TOOL_CHARS = 256
+MAX_MODEL_CHARS = 256
 # Wire field selecting the settlement path. Explicit-nonce tasks never touch
 # the sequential accepted/settling nonce sets: their replay protection is the
 # marketplace's per-request-id record, not the shared counter.
@@ -237,6 +243,18 @@ def _find_sender_key(
         if key.lower() == sender_str:
             return key
     return None
+
+
+def drop_request_body(task: Dict[str, Any]) -> None:
+    """Remove the request body from a task that has already run.
+
+    Finished tasks are replicated through consensus, where every payload is
+    size-capped, so they carry only the fields settlement reads.
+
+    :param task: the finished task, modified in place.
+    """
+    for key in REQUEST_BODY_KEYS:
+        task.pop(key, None)
 
 
 def _release_outstanding_nonce(
@@ -2096,6 +2114,28 @@ class TaskExecutionBehaviour(SimpleBehaviour):
             )
             return
 
+        if len(task_data["tool"]) > MAX_TOOL_CHARS:
+            self.context.logger.warning(
+                f"Invalid tool field for request {req_id}. Skipping request."
+            )
+            self._fail_as_client_fault(
+                f"tool must be a string of at most {MAX_TOOL_CHARS} characters"
+            )
+            return
+
+        # ``None`` counts as no model named.
+        model = task_data.get("model")
+        if model is not None and (
+            not isinstance(model, str) or len(model) > MAX_MODEL_CHARS
+        ):
+            self.context.logger.warning(
+                f"Invalid model field for request {req_id}. Skipping request."
+            )
+            self._fail_as_client_fault(
+                f"model must be a string of at most {MAX_MODEL_CHARS} characters"
+            )
+            return
+
         self.context.shared_state.setdefault(IN_MEMORY_REQUESTS, {})[str(req_id)] = (
             json.dumps(task_data)
         )
@@ -2698,9 +2738,7 @@ class TaskExecutionBehaviour(SimpleBehaviour):
         done_task["task_result"] = task_result
         # store the time the task was added to done task list
         done_task["start_time"] = time.perf_counter()
-        # pop the data key value as it's bytes which causes issues
-        # with json dumps and not required anywhere
-        done_task.pop("data", None)
+        drop_request_body(done_task)
         predict_api_mode_enabled = self.params.use_offchain
         is_marketplace_delivery = bool(done_task.get("is_marketplace_mech"))
         predict_api_event: Optional[Dict[str, Any]] = None

@@ -342,6 +342,12 @@ class TaskPoolingRound(CollectionRound):
                     get_name(SynchronizedData.tx_included_request_ids): [],
                 },
             )
+            # The framework only cleans the db on a Tendermint reset, and the
+            # registration payload carries all of it. Every agent does this in
+            # ``end_block``, so the app hash stays the same across them.
+            synchronized_data.db.cleanup(
+                cleanup_history_depth=1, cleanup_history_depth_current=1
+            )
             if len(unique_done_tasks) > 0:
                 return synchronized_data, Event.DONE
             return synchronized_data, Event.NO_TASKS

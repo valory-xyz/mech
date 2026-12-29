@@ -34,9 +34,15 @@ from prometheus_client import REGISTRY
 
 import packages.valory.skills.task_execution.behaviours as beh_mod
 from packages.valory.skills.task_execution.behaviours import TaskExecutionBehaviour
+from packages.valory.skills.task_execution.handlers import MechHttpHandler
 from packages.valory.skills.task_execution.models import (
     DEFAULT_MAX_PROMPT_BYTES,
     MINIMUM_CHARGE_BASE_UNITS,
+)
+from packages.valory.skills.task_execution.tests.test_handlers import (
+    _install_verify_ok,
+    _ipfs_hash_for,
+    make_http_msg,
 )
 from packages.valory.skills.task_execution.utils.request_id import (
     to_request_id_bytes32,
@@ -2551,6 +2557,10 @@ def test_get_executing_task_result_exception(behaviour: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
+REQUEST_TEXT = "will the request text reach consensus"
+LONG_FIELD = 100_000
+
+
 def _seed_executing_task(
     behaviour: Any,
     params_stub: Any,
@@ -3019,6 +3029,171 @@ def test_handle_done_task_offchain_clears_str_keyed_in_memory_request_with_int_r
 
     assert shared_state[beh_mod.IN_MEMORY_REQUESTS] == {}
     assert behaviour._executing_task is None
+
+
+@pytest.fixture
+def run_offchain_request(
+    behaviour: Any,
+    handler_context: Any,
+    http_dialogue: Any,
+    params_stub: Any,
+    shared_state: Dict[str, Any],
+    monkeypatch: Any,
+    done_future: Any,
+) -> Callable[..., Dict[str, Any]]:
+    """Return a runner taking a signed request from the HTTP intake to a done task."""
+    _seed_executing_task(behaviour, params_stub, is_offchain=True)
+    behaviour._executing_task = None
+    behaviour._all_tools = {"mytool": ("", "run", {"params": {}})}
+    params_stub.use_offchain = True
+    handler: Any = MechHttpHandler(name="http", skill_context=handler_context)
+    for network_call in (
+        "start_prometheus_server",
+        "_initialise_offchain_verification_constants",
+    ):
+        monkeypatch.setattr(handler, network_call, MagicMock())
+    balance = {"status": "ok", "available_amount": 10**18}
+    monkeypatch.setattr(
+        handler, "_check_offchain_requester_balance", lambda **_: balance
+    )
+    handler.setup()
+    _install_verify_ok(handler, monkeypatch)
+    for metric_call in ("set_gauge", "inc_counter", "observe_histogram"):
+        monkeypatch.setattr(behaviour.mech_metrics, metric_call, MagicMock())
+
+    def _run(metadata: Dict[str, Any], **body: str) -> Dict[str, Any]:
+        ipfs_data = json.dumps({"prompt": REQUEST_TEXT, "tool": "mytool", **metadata})
+        request = {
+            "ipfs_hash": _ipfs_hash_for(ipfs_data),
+            "request_id": "1401",
+            "ipfs_data": ipfs_data,
+            "delivery_rate": "123",
+            "sender": "0x" + "01" * 20,
+            "signature": "0x" + "00" * 65,
+            "nonce": "0",
+        }
+        handler._handle_signed_requests(
+            make_http_msg({**request, **body}), http_dialogue
+        )
+        deliver_msg, _, transaction, callback, keychain = _make_success_result()
+        result = (deliver_msg, REQUEST_TEXT, transaction, callback, keychain)
+        submit = MagicMock(return_value=done_future(result))
+        monkeypatch.setattr(behaviour, "_submit_task", submit)
+        behaviour._execute_task()  # picks the task up and starts the tool
+        behaviour._execute_task()  # collects the result
+        (done,) = shared_state[beh_mod.DONE_TASKS]
+        return done
+
+    return _run
+
+
+def test_finished_task_carries_no_part_of_the_request_body(
+    run_offchain_request: Any, shared_state: Dict[str, Any]
+) -> None:
+    """The request text reaches the predict-api event but not the pooled task.
+
+    The check is on the whole serialized task, so a copy of the text under any
+    field name fails it.
+
+    :param run_offchain_request: runner from the HTTP intake to the done task.
+    :param shared_state: shared_state fixture.
+    """
+    done = run_offchain_request({})
+    assert REQUEST_TEXT not in json.dumps(done)
+    (event,) = shared_state[beh_mod.PREDICT_API_EVENTS].values()
+    assert REQUEST_TEXT in json.dumps(event)
+
+
+@pytest.mark.parametrize(
+    "metadata, body",
+    [
+        ({}, {"delivery_rate": " " * LONG_FIELD + "123"}),
+        ({"model": "m" * LONG_FIELD}, {}),
+        ({"model": ["m" * LONG_FIELD]}, {}),
+    ],
+    ids=["delivery_rate", "model", "model_not_a_string"],
+)
+def test_finished_task_size_does_not_follow_request_field_sizes(
+    run_offchain_request: Any, metadata: Dict[str, Any], body: Dict[str, str]
+) -> None:
+    """A long request field leaves the finished task small."""
+    done = run_offchain_request(metadata, **body)
+    assert done["request_id"] == 1401
+    assert done["delivery_rate"] == 123
+    assert len(json.dumps(done)) < LONG_FIELD // 10
+
+
+@pytest.mark.parametrize(
+    "metadata, model",
+    [
+        ({}, None),
+        ({"model": None}, None),
+        ({"model": "m" * beh_mod.MAX_MODEL_CHARS}, "m" * beh_mod.MAX_MODEL_CHARS),
+    ],
+    ids=["absent", "null", "longest"],
+)
+def test_accepted_model_runs_the_tool(
+    behaviour: Any,
+    run_offchain_request: Any,
+    metadata: Dict[str, Any],
+    model: Optional[str],
+) -> None:
+    """The model reaches the tool and the finished task unchanged."""
+    done = run_offchain_request(metadata)
+    assert behaviour._submit_task.call_args.kwargs["model"] == model
+    assert done["model"] == model
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["m" * (beh_mod.MAX_MODEL_CHARS + 1), 7, ["m"], {"m": 1}, False],
+    ids=["one_over", "int", "list", "dict", "false"],
+)
+def test_refused_model_is_a_client_fault(
+    behaviour: Any, run_offchain_request: Any, monkeypatch: Any, model: Any
+) -> None:
+    """The tool does not run and the failure is put on the request."""
+    failed = MagicMock(wraps=behaviour._fail_as_client_fault)
+    monkeypatch.setattr(behaviour, "_fail_as_client_fault", failed)
+    done = run_offchain_request({"model": model})
+    behaviour._submit_task.assert_not_called()
+    failed.assert_called_once_with(
+        f"model must be a string of at most {beh_mod.MAX_MODEL_CHARS} characters"
+    )
+    assert "model" not in done
+
+
+@pytest.mark.parametrize(
+    "tool_chars, kept",
+    [(beh_mod.MAX_TOOL_CHARS, True), (beh_mod.MAX_TOOL_CHARS + 1, False)],
+    ids=["longest", "one_over"],
+)
+def test_onchain_task_keeps_an_unknown_tool_name_only_within_the_bound(
+    behaviour: Any,
+    params_stub: Any,
+    shared_state: Dict[str, Any],
+    monkeypatch: Any,
+    tool_chars: int,
+    kept: bool,
+) -> None:
+    """Both requests finish; the task names the tool only within the bound."""
+    _seed_executing_task(behaviour, params_stub, is_offchain=False)
+    priority_mech = behaviour._get_designated_marketplace_mech_address()
+    behaviour._executing_task["priorityMech"] = priority_mech
+    del behaviour._executing_task["tool"]  # named by the request metadata
+    for metric_call in ("set_gauge", "inc_counter", "observe_histogram"):
+        monkeypatch.setattr(behaviour.mech_metrics, metric_call, MagicMock())
+    tool = "t" * tool_chars
+    metadata = json.dumps({"prompt": REQUEST_TEXT, "tool": tool})
+
+    behaviour._handle_get_task(
+        SimpleNamespace(files={"metadata.json": metadata}), MagicMock()
+    )
+    behaviour._handle_done_task(behaviour._get_executing_task_result())
+    behaviour._finalize_done_task(beh_mod.compute_cidv1(b"response"))
+
+    (done,) = shared_state[beh_mod.DONE_TASKS]
+    assert done["tool"] == (tool if kept else None)
 
 
 def test_finalize_done_task_no_executing_task_is_safe(
