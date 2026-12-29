@@ -52,6 +52,7 @@ from packages.valory.skills.task_submission_abci.behaviours import (
     FundsSplittingBehaviour,
     IS_OFFCHAIN,
     LAST_TX,
+    MAX_POOLED_TASKS_BYTES,
     MAX_SETTLEMENT_ATTEMPTS,
     MECH_ADDRESS,
     MarketplaceData,
@@ -81,6 +82,7 @@ from packages.valory.skills.task_submission_abci.behaviours import (
     ZERO_ADDRESS,
     ZERO_IPFS_HASH,
 )
+from packages.valory.skills.task_submission_abci.payloads import TaskPoolingPayload
 from packages.valory.skills.task_submission_abci.rounds import decode_tx_payload
 from packages.valory.skills.task_submission_abci.tests.conftest import (
     CONSENSUS_TIMESTAMP,
@@ -759,6 +761,83 @@ class TestGetPayloadContent:
         import json as _json
 
         assert _json.loads(result) == tasks
+
+
+class TestPooledBatchIsBounded:
+    """The pooled tasks stay within ``MAX_POOLED_TASKS_BYTES``."""
+
+    # Quotes are escaped at both JSON levels, so they cost the most bytes.
+    ESCAPED_FILLER = '"' * 500
+
+    def _pool(self, tasks: List[Dict[str, Any]]) -> Tuple[Any, List[Dict[str, Any]]]:
+        """Pool ``tasks`` from the real queue; return the context and the batch."""
+        ctx = _make_full_ctx(done_tasks=tasks)
+        ctx.logger = MagicMock()
+        b = _DummyPooling(name="b", skill_context=ctx)
+        with patch.object(b, "update_offchain_unsettled_gauges"):
+            content = _run_gen(b.get_payload_content())
+        payload = TaskPoolingPayload(sender="agent", content=content)
+        # ``encode`` raises past the consensus payload cap.
+        assert len(payload.encode()) <= MAX_POOLED_TASKS_BYTES + 1024
+        return ctx, json.loads(content)
+
+    def _task(self, request_id: int, **fields: Any) -> Dict[str, Any]:
+        return {"request_id": request_id, "tool": self.ESCAPED_FILLER, **fields}
+
+    def _of_size(self, size: int, **fields: Any) -> Dict[str, Any]:
+        """Build a task that takes exactly ``size`` bytes in the payload."""
+        base = {"request_id": 0, **fields, "tool": ""}
+        padding = size - beh_mod._pooled_size(base)
+        return {**base, "tool": "x" * padding}
+
+    def test_backlog_over_the_limit_is_cut_and_the_rest_stays_queued(self) -> None:
+        """A large backlog pools a full batch and keeps the remainder."""
+        tasks = [self._task(i, **{NONCE: i}) for i in range(1000)]
+        ctx, batch = self._pool(tasks)
+        assert batch == tasks[: len(batch)]
+        assert 0 < len(batch) < len(tasks)
+        size = beh_mod._pooled_size
+        assert sum(map(size, tasks[: len(batch) + 1])) > MAX_POOLED_TASKS_BYTES
+        assert ctx.shared_state[DONE_TASKS] == tasks
+
+    @pytest.mark.parametrize("extra, pooled", [(0, 2), (1, 1)])
+    def test_limit_is_inclusive(self, extra: int, pooled: int) -> None:
+        """Two tasks that add up to the limit fit; one byte more does not."""
+        half = MAX_POOLED_TASKS_BYTES // 2
+        tasks = [
+            self._of_size(half, **{NONCE: 1}),
+            self._of_size(half + extra, **{NONCE: 2}),
+        ]
+        assert self._pool(tasks)[1] == tasks[:pooled]
+
+    def test_earliest_deadlines_then_lowest_nonces_go_first(self) -> None:
+        """What is left out is what settlement would serve last."""
+        fifth = MAX_POOLED_TASKS_BYTES // 5
+        explicit = {NONCE_MODE_KEY: NONCE_MODE_EXPLICIT}
+        late = self._of_size(fifth, **explicit, **{NONCE: 1, "deadline": 900})
+        soon = self._of_size(fifth, **explicit, **{NONCE: 9**40, "deadline": 800})
+        unreadable = self._of_size(fifth, **explicit, **{NONCE: 5})
+        nonce_3 = self._of_size(fifth, **{NONCE: 3})
+        nonce_4 = self._of_size(fifth, **{NONCE: 4})
+        onchain = self._of_size(fifth)
+        _, batch = self._pool([onchain, nonce_4, late, nonce_3, unreadable, soon])
+        assert batch == [unreadable, soon, late, nonce_3, nonce_4]
+
+    def test_nothing_is_pooled_past_the_first_task_that_does_not_fit(self) -> None:
+        """A later nonce that would fit still waits behind an earlier one."""
+        most = MAX_POOLED_TASKS_BYTES - 1000
+        first = self._of_size(most, **{NONCE: 1})
+        too_big = self._of_size(most, **{NONCE: 2})
+        would_fit = self._of_size(500, **{NONCE: 3})
+        assert self._pool([first, too_big, would_fit])[1] == [first]
+
+    def test_task_over_the_limit_on_its_own_does_not_hold_back_the_rest(self) -> None:
+        """An oversize task is logged and passed over."""
+        oversize = self._of_size(MAX_POOLED_TASKS_BYTES + 1, **{NONCE: 1})
+        small = self._task(7, **{NONCE: 2})
+        ctx, batch = self._pool([oversize, small])
+        assert batch == [small]
+        ctx.logger.error.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

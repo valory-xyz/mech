@@ -120,6 +120,9 @@ MARKETPLACE_SCAN_HEAD = "marketplace_scan_head"
 # rather than skipped.
 SCAN_HEAD_LAG_BLOCKS = 5
 REQUEST_ID_TO_DELIVERY_RATE_INFO = "request_id_to_delivery_rate_info"
+# The request-body fields of a task: the raw on-chain pointer bytes and the
+# inline off-chain request JSON.
+REQUEST_BODY_KEYS = ("data", "ipfs_data")
 PREDICT_API_EVENTS = "predict_api_events"
 PREDICT_API_EVENT_TTL_SECONDS = 24 * 60 * 60
 # Shared-state keys owned by the MechHttpHandler (handlers.py); mirrored here
@@ -237,6 +240,18 @@ def _find_sender_key(
         if key.lower() == sender_str:
             return key
     return None
+
+
+def drop_request_body(task: Dict[str, Any]) -> None:
+    """Remove the request body from a task that has already run.
+
+    Finished tasks are replicated through consensus, where every payload is
+    size-capped, so they carry only the fields settlement reads.
+
+    :param task: the finished task, modified in place.
+    """
+    for key in REQUEST_BODY_KEYS:
+        task.pop(key, None)
 
 
 def _release_outstanding_nonce(
@@ -2698,9 +2713,7 @@ class TaskExecutionBehaviour(SimpleBehaviour):
         done_task["task_result"] = task_result
         # store the time the task was added to done task list
         done_task["start_time"] = time.perf_counter()
-        # pop the data key value as it's bytes which causes issues
-        # with json dumps and not required anywhere
-        done_task.pop("data", None)
+        drop_request_body(done_task)
         predict_api_mode_enabled = self.params.use_offchain
         is_marketplace_delivery = bool(done_task.get("is_marketplace_mech"))
         predict_api_event: Optional[Dict[str, Any]] = None

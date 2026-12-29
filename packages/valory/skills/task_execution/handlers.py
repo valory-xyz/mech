@@ -72,6 +72,7 @@ from packages.valory.skills.task_execution.behaviours import (
     RequestType,
     SCAN_HEAD_LAG_BLOCKS,
     _release_outstanding_nonce,
+    drop_request_body,
     is_explicit_nonce_task,
 )
 from packages.valory.skills.task_execution.dialogues import HttpDialogue
@@ -1562,8 +1563,9 @@ class KvStoreHandler(BaseHandler):
         """Append a hydrated done_task to ``DONE_TASKS`` unless already there.
 
         :param request_id: the off-chain request id (``str`` form).
-        :param done_task: the record's done_task; a deep copy is queued so
-            the settlement retry bookkeeping cannot mutate the record.
+        :param done_task: the record's done_task; a deep copy without the
+            request body is queued, so the settlement retry bookkeeping cannot
+            mutate the record.
         :return: ``True`` when the task was appended.
         """
         shared_state = self.context.shared_state
@@ -1573,6 +1575,7 @@ class KvStoreHandler(BaseHandler):
             if any(str(t.get("request_id")) == request_id for t in done_tasks):
                 return False
             queued = copy.deepcopy(done_task)
+            drop_request_body(queued)
             done_tasks.append(queued)
         # Re-register the wire nonce in the settling set and the signed cap
         # in the sender's reservation so the admission gate and the balance

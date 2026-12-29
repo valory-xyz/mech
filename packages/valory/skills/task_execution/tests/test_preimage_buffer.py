@@ -1037,6 +1037,19 @@ def test_list_response_queued_done_task_is_detached_from_the_record(
     assert "settlement_attempts" not in record[preimage.FIELD_DONE_TASK]
 
 
+def test_list_response_queues_a_saved_task_without_its_request_body(
+    handler_context: Any,
+) -> None:
+    """A row whose done_task holds the request body is queued without it."""
+    handler = _drainer_handler(handler_context)
+    ss = handler_context.shared_state
+    row = json.loads(_delivered_row("1"))
+    saved = row[preimage.FIELD_DONE_TASK]
+    row[preimage.FIELD_DONE_TASK] = {**saved, "ipfs_data": '{"prompt": "p"}'}
+    handler.handle(_list_reply({"mech_preimage/1": json.dumps(row)}))
+    assert ss[DONE_TASKS] == [saved]
+
+
 def test_list_response_does_not_duplicate_a_task_the_fsm_still_holds(
     handler_context: Any,
 ) -> None:

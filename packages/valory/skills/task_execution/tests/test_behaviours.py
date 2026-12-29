@@ -3021,6 +3021,50 @@ def test_handle_done_task_offchain_clears_str_keyed_in_memory_request_with_int_r
     assert behaviour._executing_task is None
 
 
+@pytest.mark.parametrize("is_offchain", [True, False])
+def test_finished_task_carries_no_part_of_the_request_body(
+    behaviour: Any,
+    params_stub: Any,
+    shared_state: Dict[str, Any],
+    monkeypatch: Any,
+    is_offchain: bool,
+) -> None:
+    """The request text stays out of the pooled task and in the predict-api event.
+
+    The check is on the whole serialized task, so a request body carried under
+    any field name fails it.
+
+    :param behaviour: TaskExecutionBehaviour fixture.
+    :param params_stub: params fixture.
+    :param shared_state: shared_state fixture.
+    :param monkeypatch: pytest monkeypatch fixture.
+    :param is_offchain: whether the request came in off-chain.
+    """
+    _seed_executing_task(behaviour, params_stub, is_offchain=is_offchain, req_id=1401)
+    body = json.dumps({"prompt": REQUEST_TEXT, "tool": "mytool"})
+    behaviour._executing_task["data"] = b"raw-pointer"
+    if is_offchain:
+        behaviour._executing_task["ipfs_data"] = body
+    shared_state[beh_mod.IN_MEMORY_REQUESTS] = {"1401": body}
+    params_stub.use_offchain = True
+    for metric_call in ("set_gauge", "inc_counter", "observe_histogram"):
+        monkeypatch.setattr(behaviour.mech_metrics, metric_call, MagicMock())
+    deliver_msg, _, transaction, callback, keychain = _make_success_result()
+    result = (deliver_msg, REQUEST_TEXT, transaction, callback, keychain)
+    stored: List[Any] = []
+    monkeypatch.setattr(behaviour, "send_message", lambda *a, **k: stored.append(a[2]))
+
+    behaviour._handle_done_task(task_result=result)
+    for on_stored in stored:
+        on_stored(SimpleNamespace(ipfs_hash=SAMPLE_STORED_CID), None)
+
+    (done,) = shared_state[beh_mod.DONE_TASKS]
+    assert done["request_id"] == 1401
+    assert REQUEST_TEXT not in json.dumps(done)
+    event = shared_state[beh_mod.PREDICT_API_EVENTS]["1401"]["event"]
+    assert REQUEST_TEXT in json.dumps(event)
+
+
 def test_finalize_done_task_no_executing_task_is_safe(
     behaviour: Any, monkeypatch: Any
 ) -> None:
@@ -3711,6 +3755,10 @@ def _call_handle_done_task(
 
     assert len(stored_payloads) == 1
     return json.loads(stored_payloads[0][str(req_id)])
+
+
+REQUEST_TEXT = "will the request text reach consensus"
+SAMPLE_STORED_CID = "QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn"
 
 
 def _make_success_result() -> Tuple[str, str, Dict, SimpleNamespace, object]:

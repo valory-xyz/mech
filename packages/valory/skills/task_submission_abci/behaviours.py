@@ -266,6 +266,11 @@ MAX_SETTLEMENT_ATTEMPTS = 3
 # tx-preparation round may take once one of them is inconclusive; the rest is
 # left for building the multisend and reaching consensus.
 SIMULATION_ROUND_BUDGET_FRACTION = 0.5
+# Most bytes of finished tasks one agent pools per period, measured as they are
+# encoded in the consensus payload. Kept well under the 1 MiB payload cap: the
+# synced ``done_tasks`` of every agent and retained period also share the
+# registration payload, which has the same cap.
+MAX_POOLED_TASKS_BYTES = 256 * 1024
 # Shared-state key holding the tx hash whose settled tasks were last
 # counted, so a re-entered post-settlement round does not count twice.
 SETTLED_COUNTED_TX_KEY = "settled_counted_tx_hash"
@@ -868,6 +873,36 @@ def _nonce_order(task: Dict[str, Any]) -> int:
         return sys.maxsize
 
 
+def _pooling_order(task: Dict[str, Any]) -> Tuple[bool, int, int]:
+    """Sort key for the tasks to pool first when they do not all fit.
+
+    Explicit-nonce tasks go first, by earliest signed deadline. The rest go by
+    nonce, because a requester's sequential nonces only settle in order.
+
+    :param task: a done-task dict.
+    :return: the sort key.
+    """
+    if task.get(NONCE_MODE_KEY) != NONCE_MODE_EXPLICIT:
+        return True, 0, _nonce_order(task)
+    try:
+        deadline = int(task[DEADLINE_KEY])
+    except (KeyError, TypeError, ValueError):
+        deadline = 0
+    return False, deadline, _nonce_order(task)
+
+
+def _pooled_size(task: Dict[str, Any]) -> int:
+    """Return the bytes a task takes in the pooling payload.
+
+    The payload is JSON whose ``content`` field is itself a JSON string, so the
+    task is escaped twice.
+
+    :param task: a done-task dict.
+    :return: the encoded size, list separator included.
+    """
+    return len(json.dumps(json.dumps(task)))
+
+
 def _utc_now_iso() -> str:
     """The current UTC time as an ISO 8601 string with a ``Z`` suffix.
 
@@ -922,7 +957,41 @@ class TaskPoolingBehaviour(TaskExecutionBaseBehaviour, ABC):
         """Get the payload content."""
         done_tasks = yield from self.get_done_tasks(self.params.task_wait_timeout)
         self.update_offchain_unsettled_gauges(done_tasks)
-        return json.dumps(done_tasks)
+        return json.dumps(self._bounded_batch(done_tasks))
+
+    def _bounded_batch(self, done_tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Return the tasks to pool this period, within ``MAX_POOLED_TASKS_BYTES``.
+
+        Tasks left out stay in ``shared_state[DONE_TASKS]`` for a later period.
+        The batch is a prefix in ``_pooling_order``. A task over the limit on
+        its own can never be pooled, so it is logged and passed over instead of
+        holding back the rest.
+
+        :param done_tasks: this agent's local done-task snapshot.
+        :return: the tasks that fit.
+        """
+        batch: List[Dict[str, Any]] = []
+        used = 0
+        for task in sorted(done_tasks, key=_pooling_order):
+            size = _pooled_size(task)
+            if size > MAX_POOLED_TASKS_BYTES:
+                self.context.logger.error(
+                    "Finished task request_id=%s takes %d bytes, over the pooling "
+                    "limit of %d; it cannot be settled.",
+                    task.get("request_id"),
+                    size,
+                    MAX_POOLED_TASKS_BYTES,
+                )
+                continue
+            if used + size > MAX_POOLED_TASKS_BYTES:
+                self.context.logger.info(
+                    f"Pooling {len(batch)} of {len(done_tasks)} finished tasks; "
+                    "the rest wait for the next period."
+                )
+                break
+            batch.append(task)
+            used += size
+        return batch
 
     def update_offchain_unsettled_gauges(
         self, done_tasks: List[Dict[str, Any]]
