@@ -248,6 +248,25 @@ class TestTaskPoolingRound:
         sd = cast(SynchronizedData, data)
         assert len(sd.done_tasks) == 1  # deduplication
 
+    def test_only_the_latest_done_tasks_are_kept_in_the_db(self) -> None:
+        """Pooling again, in the same period or a later one, replaces the list."""
+        round_ = _make_pooling_round({})
+        db = round_.synchronized_data.db
+        for request_id, new_period in (("r1", False), ("r2", False), ("r3", True)):
+            if new_period:
+                latest = db.get_latest()
+                kept = db.cross_period_persisted_keys
+                db.create(**{key: latest.get(key, "") for key in kept})
+            tasks = [_make_task(request_id)]
+            round_.collection = {
+                name: _payload_for(name, tasks)
+                for name in ("agent-0", "agent-1", "agent-2")
+            }
+            assert round_.end_block() is not None
+            (period,) = json.loads(db.serialize())["db_data"].values()
+            assert period["done_tasks"] == [tasks]
+        assert round_.synchronized_data.period_count == 1
+
     def test_threshold_reached_no_tasks_returns_no_tasks(self) -> None:
         """At threshold but all tasks are duplicates after dedup → NO_TASKS."""
         # All agents submit empty list → 0 tasks

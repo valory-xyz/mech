@@ -90,6 +90,7 @@ from packages.valory.skills.task_submission_abci.behaviours import (
 from packages.valory.skills.task_submission_abci.payloads import TaskPoolingPayload
 from packages.valory.skills.task_submission_abci.rounds import (
     SynchronizedData,
+    TaskPoolingRound,
     decode_tx_payload,
 )
 from packages.valory.skills.task_submission_abci.tests.conftest import (
@@ -784,7 +785,7 @@ class TestPooledBatchIsBounded:
 
     # Quotes are escaped at both JSON levels, so they cost the most bytes.
     ESCAPED_FILLER = '"' * 500
-    LIMIT = MAX_SYNCED_TASKS_BYTES // 2  # one agent, two periods
+    LIMIT = MAX_SYNCED_TASKS_BYTES  # the limit of a single agent
 
     def _pool(
         self, tasks: List[Dict[str, Any]], agents: int = 1
@@ -826,21 +827,32 @@ class TestPooledBatchIsBounded:
     def test_full_batches_of_every_agent_fit_the_registration_payload(
         self, agents: int
     ) -> None:
-        """Full batches leave a quarter of the payload cap for the rest of the db."""
-        backlog = [self._task(i, **{NONCE: i}) for i in range(1000)]
-        _, batch = self._pool(backlog, agents)
+        """Full batches leave a quarter of the payload cap for the rest of the db.
+
+        Runs the pooling round for as many periods as pass between two
+        Tendermint resets (``reset_tendermint_after`` in ``mech_abci``).
+
+        :param agents: the number of agents in the service.
+        """
         synced = _synced_data_for(agents)
-        for period in range(2):
-            if period:
-                kept = synced.db.cross_period_persisted_keys
-                latest = synced.db.get_latest()
-                synced.db.create(**{key: latest.get(key, "") for key in kept})
-            synced.update(done_tasks=batch * agents)
+        collection = {}
+        for i, name in enumerate(sorted(synced.all_participants)):
+            first = 1000 * (i + 1)
+            ids = range(first, first + 1000)
+            _, batch = self._pool([self._task(n, **{NONCE: n}) for n in ids], agents)
+            collection[name] = TaskPoolingPayload(name, content=json.dumps(batch))
+        for _ in range(100):
+            latest = synced.db.get_latest()
+            kept = synced.db.cross_period_persisted_keys
+            synced.db.create(**{key: latest.get(key, "") for key in kept})
+            round_ = TaskPoolingRound(synchronized_data=synced, context=MagicMock())
+            round_.collection = dict(collection)
+            assert round_.end_block() is not None
         # Every payload type has the same encoding and size cap, so this one
         # stands in for the registration payload.
         payload = TaskPoolingPayload("agent-0", content=synced.db.serialize())
         encoded = len(payload.encode())
-        assert MAX_SYNCED_TASKS_BYTES // 2 < encoded < MAX_READ_IN_BYTES * 3 // 4
+        assert MAX_SYNCED_TASKS_BYTES * 9 // 10 < encoded < MAX_READ_IN_BYTES * 3 // 4
 
     @pytest.mark.parametrize("extra, pooled", [(0, 2), (1, 1)])
     def test_limit_is_inclusive(self, extra: int, pooled: int) -> None:
@@ -852,8 +864,8 @@ class TestPooledBatchIsBounded:
         ]
         assert self._pool(tasks)[1] == tasks[:pooled]
 
-    def test_tasks_are_pooled_in_settlement_order(self) -> None:
-        """What is left out is what settlement would serve last."""
+    def test_pooling_order(self) -> None:
+        """On-chain, then explicit-nonce by deadline, then sequential by nonce."""
         fifth = self.LIMIT // 5
         explicit = {NONCE_MODE_KEY: NONCE_MODE_EXPLICIT}
         late = self._of_size(fifth, **explicit, **{NONCE: 1, "deadline": 900})

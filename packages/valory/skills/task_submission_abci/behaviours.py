@@ -267,13 +267,10 @@ MAX_SETTLEMENT_ATTEMPTS = 3
 # left for building the multisend and reaching consensus.
 SIMULATION_ROUND_BUDGET_FRACTION = 0.5
 # Most bytes of finished tasks the synchronized data may hold, measured as they
-# are encoded in a consensus payload. The registration payload carries the
-# ``done_tasks`` of every agent for every period in the db, and is capped at
-# 1 MiB like any other payload.
+# are encoded in a consensus payload. The registration payload carries the whole
+# db, with one ``done_tasks`` list of every agent's tasks (``TaskPoolingRound``
+# keeps only the latest), and is capped at 1 MiB like any other payload.
 MAX_SYNCED_TASKS_BYTES = 512 * 1024
-# Periods in the db at once: the one kept by ``cleanup_history_depth`` and the
-# current one.
-SYNCED_PERIODS = 2
 # Shared-state key holding the tx hash whose settled tasks were last
 # counted, so a re-entered post-settlement round does not count twice.
 SETTLED_COUNTED_TX_KEY = "settled_counted_tx_hash"
@@ -879,9 +876,9 @@ def _nonce_order(task: Dict[str, Any]) -> int:
 def _pooling_order(task: Dict[str, Any]) -> Tuple[int, int, int]:
     """Sort key for the tasks to pool first when they do not all fit.
 
-    Follows the order tx preparation settles in: on-chain tasks, then
-    explicit-nonce tasks by earliest signed deadline, then the rest by nonce,
-    because a requester's sequential nonces only settle in order.
+    On-chain tasks go first, then explicit-nonce tasks by earliest signed
+    deadline, then the rest by nonce, because a requester's sequential nonces
+    only settle in order.
 
     :param task: a done-task dict.
     :return: the sort key.
@@ -967,8 +964,7 @@ class TaskPoolingBehaviour(TaskExecutionBaseBehaviour, ABC):
 
     def _pooling_limit(self) -> int:
         """Return the bytes of finished tasks this agent may pool per period."""
-        agents = self.synchronized_data.max_participants
-        return MAX_SYNCED_TASKS_BYTES // (SYNCED_PERIODS * agents)
+        return MAX_SYNCED_TASKS_BYTES // self.synchronized_data.max_participants
 
     def _bounded_batch(self, done_tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Return the tasks to pool this period, within ``_pooling_limit``.
