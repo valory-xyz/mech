@@ -36,7 +36,12 @@ from packages.valory.contracts.olas_mech.contract import (
     SIMULATION_RPC_DEADLINE_SECONDS,
     SIMULATION_TIMED_OUT_KEY,
 )
-from packages.valory.skills.abstract_round_abci.base import AbstractRound
+from packages.valory.skills.abstract_round_abci.base import (
+    AbciAppDB,
+    AbstractRound,
+    MAX_READ_IN_BYTES,
+    get_name,
+)
 from packages.valory.skills.task_execution.behaviours import (
     NONCE_MODE_EXPLICIT,
     NONCE_MODE_KEY,
@@ -52,8 +57,8 @@ from packages.valory.skills.task_submission_abci.behaviours import (
     FundsSplittingBehaviour,
     IS_OFFCHAIN,
     LAST_TX,
-    MAX_POOLED_TASKS_BYTES,
     MAX_SETTLEMENT_ATTEMPTS,
+    MAX_SYNCED_TASKS_BYTES,
     MECH_ADDRESS,
     MarketplaceData,
     MarketplaceKeys,
@@ -83,7 +88,10 @@ from packages.valory.skills.task_submission_abci.behaviours import (
     ZERO_IPFS_HASH,
 )
 from packages.valory.skills.task_submission_abci.payloads import TaskPoolingPayload
-from packages.valory.skills.task_submission_abci.rounds import decode_tx_payload
+from packages.valory.skills.task_submission_abci.rounds import (
+    SynchronizedData,
+    decode_tx_payload,
+)
 from packages.valory.skills.task_submission_abci.tests.conftest import (
     CONSENSUS_TIMESTAMP,
     DEFAULT_MANUAL_GAS_LIMIT,
@@ -134,6 +142,13 @@ class _SyncedDataMixin:
     def synchronized_data(self) -> Any:  # type: ignore
         """Return the test-provided synchronized data."""
         return self._synchronized_data
+
+
+def _synced_data_for(agents: int) -> SynchronizedData:
+    """Build a real ``SynchronizedData`` for a service of ``agents`` agents."""
+    names = [f"agent-{i}" for i in range(agents)]
+    data = {"all_participants": [names], "participants": [names]}
+    return SynchronizedData(AbciAppDB({**data, "consensus_threshold": [None]}))
 
 
 class _DummyBase(_SyncedDataMixin, TaskExecutionBaseBehaviour):
@@ -755,6 +770,7 @@ class TestGetPayloadContent:
         """Test returns json of done tasks."""
         ctx = _make_ctx()
         b = _DummyPooling(name="b", skill_context=ctx)
+        b._synchronized_data = _synced_data_for(agents=1)
         tasks = [{"request_id": "r1", "tool": "t1"}]
         with patch.object(b, "get_done_tasks", side_effect=_gen_returning(tasks)):
             result = _run_gen(b.get_payload_content())
@@ -764,29 +780,35 @@ class TestGetPayloadContent:
 
 
 class TestPooledBatchIsBounded:
-    """The pooled tasks stay within ``MAX_POOLED_TASKS_BYTES``."""
+    """The pooled tasks stay within this agent's share of the synced-data limit."""
 
     # Quotes are escaped at both JSON levels, so they cost the most bytes.
     ESCAPED_FILLER = '"' * 500
+    LIMIT = MAX_SYNCED_TASKS_BYTES // 2  # one agent, two periods
 
-    def _pool(self, tasks: List[Dict[str, Any]]) -> Tuple[Any, List[Dict[str, Any]]]:
+    def _pool(
+        self, tasks: List[Dict[str, Any]], agents: int = 1
+    ) -> Tuple[Any, List[Dict[str, Any]]]:
         """Pool ``tasks`` from the real queue; return the context and the batch."""
         ctx = _make_full_ctx(done_tasks=tasks)
         ctx.logger = MagicMock()
+        ctx.shared_state[SETTLING_NONCES_BY_SENDER] = {STAMP_SENDER: {STAMP_NONCE, 8}}
+        _delivered_preimage_state(ctx.shared_state)
         b = _DummyPooling(name="b", skill_context=ctx)
+        b._synchronized_data = _synced_data_for(agents)
         with patch.object(b, "update_offchain_unsettled_gauges"):
-            content = _run_gen(b.get_payload_content())
-        payload = TaskPoolingPayload(sender="agent", content=content)
-        # ``encode`` raises past the consensus payload cap.
-        assert len(payload.encode()) <= MAX_POOLED_TASKS_BYTES + 1024
+            with patch.object(b, "count_settlement"):
+                content = _run_gen(b.get_payload_content())
+                self.counted = b.count_settlement.call_args_list  # type: ignore
         return ctx, json.loads(content)
 
-    def _task(self, request_id: int, **fields: Any) -> Dict[str, Any]:
-        return {"request_id": request_id, "tool": self.ESCAPED_FILLER, **fields}
+    def _task(self, request_id: Any, **fields: Any) -> Dict[str, Any]:
+        base = {"request_id": request_id, IS_OFFCHAIN: True}
+        return {**base, "tool": self.ESCAPED_FILLER, **fields}
 
     def _of_size(self, size: int, **fields: Any) -> Dict[str, Any]:
         """Build a task that takes exactly ``size`` bytes in the payload."""
-        base = {"request_id": 0, **fields, "tool": ""}
+        base = {"request_id": 0, IS_OFFCHAIN: True, **fields, "tool": ""}
         padding = size - beh_mod._pooled_size(base)
         return {**base, "tool": "x" * padding}
 
@@ -797,47 +819,91 @@ class TestPooledBatchIsBounded:
         assert batch == tasks[: len(batch)]
         assert 0 < len(batch) < len(tasks)
         size = beh_mod._pooled_size
-        assert sum(map(size, tasks[: len(batch) + 1])) > MAX_POOLED_TASKS_BYTES
+        assert sum(map(size, tasks[: len(batch) + 1])) > self.LIMIT
         assert ctx.shared_state[DONE_TASKS] == tasks
+
+    @pytest.mark.parametrize("agents", [1, 4])
+    def test_full_batches_of_every_agent_fit_the_registration_payload(
+        self, agents: int
+    ) -> None:
+        """Full batches leave a quarter of the payload cap for the rest of the db."""
+        backlog = [self._task(i, **{NONCE: i}) for i in range(1000)]
+        _, batch = self._pool(backlog, agents)
+        synced = _synced_data_for(agents)
+        for period in range(2):
+            if period:
+                kept = synced.db.cross_period_persisted_keys
+                latest = synced.db.get_latest()
+                synced.db.create(**{key: latest.get(key, "") for key in kept})
+            synced.update(done_tasks=batch * agents)
+        # Every payload type has the same encoding and size cap, so this one
+        # stands in for the registration payload.
+        payload = TaskPoolingPayload("agent-0", content=synced.db.serialize())
+        encoded = len(payload.encode())
+        assert MAX_SYNCED_TASKS_BYTES // 2 < encoded < MAX_READ_IN_BYTES * 3 // 4
 
     @pytest.mark.parametrize("extra, pooled", [(0, 2), (1, 1)])
     def test_limit_is_inclusive(self, extra: int, pooled: int) -> None:
         """Two tasks that add up to the limit fit; one byte more does not."""
-        half = MAX_POOLED_TASKS_BYTES // 2
+        half = self.LIMIT // 2
         tasks = [
             self._of_size(half, **{NONCE: 1}),
             self._of_size(half + extra, **{NONCE: 2}),
         ]
         assert self._pool(tasks)[1] == tasks[:pooled]
 
-    def test_earliest_deadlines_then_lowest_nonces_go_first(self) -> None:
+    def test_tasks_are_pooled_in_settlement_order(self) -> None:
         """What is left out is what settlement would serve last."""
-        fifth = MAX_POOLED_TASKS_BYTES // 5
+        fifth = self.LIMIT // 5
         explicit = {NONCE_MODE_KEY: NONCE_MODE_EXPLICIT}
         late = self._of_size(fifth, **explicit, **{NONCE: 1, "deadline": 900})
         soon = self._of_size(fifth, **explicit, **{NONCE: 9**40, "deadline": 800})
         unreadable = self._of_size(fifth, **explicit, **{NONCE: 5})
         nonce_3 = self._of_size(fifth, **{NONCE: 3})
         nonce_4 = self._of_size(fifth, **{NONCE: 4})
-        onchain = self._of_size(fifth)
-        _, batch = self._pool([onchain, nonce_4, late, nonce_3, unreadable, soon])
-        assert batch == [unreadable, soon, late, nonce_3, nonce_4]
+        onchain = self._of_size(fifth, **{IS_OFFCHAIN: False})
+        _, batch = self._pool([nonce_4, late, nonce_3, unreadable, soon, onchain])
+        assert batch == [onchain, unreadable, soon, late, nonce_3]
 
     def test_nothing_is_pooled_past_the_first_task_that_does_not_fit(self) -> None:
         """A later nonce that would fit still waits behind an earlier one."""
-        most = MAX_POOLED_TASKS_BYTES - 1000
+        most = self.LIMIT - 1000
         first = self._of_size(most, **{NONCE: 1})
         too_big = self._of_size(most, **{NONCE: 2})
         would_fit = self._of_size(500, **{NONCE: 3})
         assert self._pool([first, too_big, would_fit])[1] == [first]
 
-    def test_task_over_the_limit_on_its_own_does_not_hold_back_the_rest(self) -> None:
-        """An oversize task is logged and passed over."""
-        oversize = self._of_size(MAX_POOLED_TASKS_BYTES + 1, **{NONCE: 1})
-        small = self._task(7, **{NONCE: 2})
+    def test_offchain_task_over_the_limit_on_its_own_is_dropped(self) -> None:
+        """It leaves the queue, frees its nonce and is not queued again."""
+        ids = {"request_id": STAMP_REQUEST_ID, SENDER: STAMP_SENDER}
+        ids[MECH_ADDRESS] = "0xOTHER"
+        oversize = self._of_size(self.LIMIT + 1, **{**ids, NONCE: STAMP_NONCE})
+        small = self._task("r2", **{NONCE: 8})
         ctx, batch = self._pool([oversize, small])
-        assert batch == [small]
-        ctx.logger.error.assert_called_once()
+        assert batch == ctx.shared_state[DONE_TASKS] == [small]
+        assert ctx.shared_state[SETTLING_NONCES_BY_SENDER] == {STAMP_SENDER: {8}}
+        record = ctx.shared_state[preimage.PREIMAGE_RECORDS][STAMP_REQUEST_ID]
+        assert isinstance(record[preimage.FIELD_ABANDONED_AT], int)
+        (count,) = self.counted
+        assert count.args == (
+            SETTLEMENT_OUTCOME_DROPPED,
+            SOURCE_OFFCHAIN,
+            "0xOTHER",
+        )
+
+    def test_onchain_task_over_the_limit_on_its_own_is_dropped(self) -> None:
+        """It has no durable record, so its drop parks no stamp."""
+        oversize = self._of_size(self.LIMIT + 1, **{IS_OFFCHAIN: False})
+        ctx, batch = self._pool([oversize])
+        assert batch == ctx.shared_state[DONE_TASKS] == []
+        assert ctx.shared_state[preimage.PREIMAGE_PENDING_STAMPS] == {}
+        (count,) = self.counted
+        assert count.args[:2] == (SETTLEMENT_OUTCOME_DROPPED, SOURCE_ONCHAIN)
+
+    def test_task_at_the_limit_on_its_own_is_pooled(self) -> None:
+        """A single task may take the whole limit."""
+        task = self._of_size(self.LIMIT, **{NONCE: 1})
+        assert self._pool([task])[1] == [task]
 
 
 # ---------------------------------------------------------------------------
@@ -1152,13 +1218,6 @@ class TestSubmittedRequestIdsRoundTrip:
 
     def _make_sync_data_with_ids(self, ids: List[str]) -> Any:
         """Build a real ``SynchronizedData`` carrying ``submitted_request_ids``."""
-        from packages.valory.skills.abstract_round_abci.base import (
-            AbciAppDB,
-            get_name,
-        )
-        from packages.valory.skills.task_submission_abci.rounds import (
-            SynchronizedData,
-        )
 
         data: dict = {
             "participants": [["agent-0", "agent-1", "agent-2"]],
@@ -1203,10 +1262,6 @@ class TestSubmittedRequestIdsRoundTrip:
         A task that was pooled but left out of the multisend must still be
         in ``shared_state[DONE_TASKS]`` afterwards so it is re-pooled.
         """
-        from packages.valory.skills.abstract_round_abci.base import (
-            AbciAppDB,
-            get_name,
-        )
         from packages.valory.skills.task_submission_abci.payloads import (
             PostTxSettlementPayload,
         )
@@ -1657,6 +1712,7 @@ class TestOffchainUnsettledGauges:
     def test_get_payload_content_publishes_gauges(self) -> None:
         """The pooling payload path is what refreshes the gauges each period."""
         b = self._make_b()
+        b._synchronized_data = _synced_data_for(agents=1)
         done = [{"request_id": "a", IS_OFFCHAIN: True}]
         with (
             patch.object(b, "get_done_tasks", side_effect=_gen_returning(done)),

@@ -266,11 +266,14 @@ MAX_SETTLEMENT_ATTEMPTS = 3
 # tx-preparation round may take once one of them is inconclusive; the rest is
 # left for building the multisend and reaching consensus.
 SIMULATION_ROUND_BUDGET_FRACTION = 0.5
-# Most bytes of finished tasks one agent pools per period, measured as they are
-# encoded in the consensus payload. Kept well under the 1 MiB payload cap: the
-# synced ``done_tasks`` of every agent and retained period also share the
-# registration payload, which has the same cap.
-MAX_POOLED_TASKS_BYTES = 256 * 1024
+# Most bytes of finished tasks the synchronized data may hold, measured as they
+# are encoded in a consensus payload. The registration payload carries the
+# ``done_tasks`` of every agent for every period in the db, and is capped at
+# 1 MiB like any other payload.
+MAX_SYNCED_TASKS_BYTES = 512 * 1024
+# Periods in the db at once: the one kept by ``cleanup_history_depth`` and the
+# current one.
+SYNCED_PERIODS = 2
 # Shared-state key holding the tx hash whose settled tasks were last
 # counted, so a re-entered post-settlement round does not count twice.
 SETTLED_COUNTED_TX_KEY = "settled_counted_tx_hash"
@@ -873,22 +876,25 @@ def _nonce_order(task: Dict[str, Any]) -> int:
         return sys.maxsize
 
 
-def _pooling_order(task: Dict[str, Any]) -> Tuple[bool, int, int]:
+def _pooling_order(task: Dict[str, Any]) -> Tuple[int, int, int]:
     """Sort key for the tasks to pool first when they do not all fit.
 
-    Explicit-nonce tasks go first, by earliest signed deadline. The rest go by
-    nonce, because a requester's sequential nonces only settle in order.
+    Follows the order tx preparation settles in: on-chain tasks, then
+    explicit-nonce tasks by earliest signed deadline, then the rest by nonce,
+    because a requester's sequential nonces only settle in order.
 
     :param task: a done-task dict.
     :return: the sort key.
     """
+    if not task.get(IS_OFFCHAIN):
+        return 0, 0, 0
     if task.get(NONCE_MODE_KEY) != NONCE_MODE_EXPLICIT:
-        return True, 0, _nonce_order(task)
+        return 2, 0, _nonce_order(task)
     try:
         deadline = int(task[DEADLINE_KEY])
     except (KeyError, TypeError, ValueError):
         deadline = 0
-    return False, deadline, _nonce_order(task)
+    return 1, deadline, _nonce_order(task)
 
 
 def _pooled_size(task: Dict[str, Any]) -> int:
@@ -959,31 +965,30 @@ class TaskPoolingBehaviour(TaskExecutionBaseBehaviour, ABC):
         self.update_offchain_unsettled_gauges(done_tasks)
         return json.dumps(self._bounded_batch(done_tasks))
 
-    def _bounded_batch(self, done_tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Return the tasks to pool this period, within ``MAX_POOLED_TASKS_BYTES``.
+    def _pooling_limit(self) -> int:
+        """Return the bytes of finished tasks this agent may pool per period."""
+        agents = self.synchronized_data.max_participants
+        return MAX_SYNCED_TASKS_BYTES // (SYNCED_PERIODS * agents)
 
-        Tasks left out stay in ``shared_state[DONE_TASKS]`` for a later period.
-        The batch is a prefix in ``_pooling_order``. A task over the limit on
-        its own can never be pooled, so it is logged and passed over instead of
-        holding back the rest.
+    def _bounded_batch(self, done_tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Return the tasks to pool this period, within ``_pooling_limit``.
+
+        The batch is a prefix in ``_pooling_order``; the tasks after it stay in
+        ``shared_state[DONE_TASKS]`` for a later period. A task over the limit
+        on its own can never be pooled, so it is dropped.
 
         :param done_tasks: this agent's local done-task snapshot.
         :return: the tasks that fit.
         """
+        limit = self._pooling_limit()
         batch: List[Dict[str, Any]] = []
         used = 0
         for task in sorted(done_tasks, key=_pooling_order):
             size = _pooled_size(task)
-            if size > MAX_POOLED_TASKS_BYTES:
-                self.context.logger.error(
-                    "Finished task request_id=%s takes %d bytes, over the pooling "
-                    "limit of %d; it cannot be settled.",
-                    task.get("request_id"),
-                    size,
-                    MAX_POOLED_TASKS_BYTES,
-                )
+            if size > limit:
+                self._drop_oversized_task(task, size, limit)
                 continue
-            if used + size > MAX_POOLED_TASKS_BYTES:
+            if used + size > limit:
                 self.context.logger.info(
                     f"Pooling {len(batch)} of {len(done_tasks)} finished tasks; "
                     "the rest wait for the next period."
@@ -992,6 +997,43 @@ class TaskPoolingBehaviour(TaskExecutionBaseBehaviour, ABC):
             batch.append(task)
             used += size
         return batch
+
+    def _drop_oversized_task(self, task: Dict[str, Any], size: int, limit: int) -> None:
+        """Give up on a finished task that is over the pooling limit on its own.
+
+        The local copy is removed and its settling nonce released. An off-chain
+        task's durable record is stamped abandoned, so it is not queued again.
+
+        :param task: the task to drop.
+        :param size: the task's encoded size in bytes.
+        :param limit: the pooling limit in bytes.
+        """
+        request_id = str(task.get("request_id"))
+        self.remove_tasks_by_id([request_id])
+        _discard_settling_nonce(self.context.shared_state, task)
+        source = SOURCE_ONCHAIN
+        if task.get(IS_OFFCHAIN):
+            source = SOURCE_OFFCHAIN
+            preimage_buffer.record_stamp(
+                self.context.shared_state, request_id, abandoned_at=int(time.time())
+            )
+        self.context.logger.error(
+            "%s request_id=%s (sender=%s nonce=%s tool=%s) dropped: it takes %d "
+            "bytes, over the pooling limit of %d; the delivery will not be "
+            "settled on-chain.",
+            source,
+            request_id,
+            task.get(SENDER),
+            task.get(NONCE),
+            task.get("tool"),
+            size,
+            limit,
+        )
+        self.count_settlement(
+            SETTLEMENT_OUTCOME_DROPPED,
+            source,
+            str(task.get(MECH_ADDRESS) or self.metrics_mech_label()),
+        )
 
     def update_offchain_unsettled_gauges(
         self, done_tasks: List[Dict[str, Any]]

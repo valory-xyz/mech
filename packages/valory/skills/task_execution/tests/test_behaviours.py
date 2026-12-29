@@ -34,6 +34,7 @@ from prometheus_client import REGISTRY
 
 import packages.valory.skills.task_execution.behaviours as beh_mod
 from packages.valory.skills.task_execution.behaviours import TaskExecutionBehaviour
+from packages.valory.skills.task_execution.handlers import MechHttpHandler
 from packages.valory.skills.task_execution.models import (
     DEFAULT_MAX_PROMPT_BYTES,
     MINIMUM_CHARGE_BASE_UNITS,
@@ -3021,47 +3022,52 @@ def test_handle_done_task_offchain_clears_str_keyed_in_memory_request_with_int_r
     assert behaviour._executing_task is None
 
 
-@pytest.mark.parametrize("is_offchain", [True, False])
 def test_finished_task_carries_no_part_of_the_request_body(
     behaviour: Any,
+    handler_context: Any,
     params_stub: Any,
     shared_state: Dict[str, Any],
     monkeypatch: Any,
-    is_offchain: bool,
 ) -> None:
-    """The request text stays out of the pooled task and in the predict-api event.
+    """The request text reaches the predict-api event but not the pooled task.
 
-    The check is on the whole serialized task, so a request body carried under
-    any field name fails it.
+    The task is built by the off-chain ingress, and the check is on the whole
+    serialized task, so a copy of the text under any field name fails it.
 
     :param behaviour: TaskExecutionBehaviour fixture.
+    :param handler_context: context fixture for the HTTP handler.
     :param params_stub: params fixture.
     :param shared_state: shared_state fixture.
     :param monkeypatch: pytest monkeypatch fixture.
-    :param is_offchain: whether the request came in off-chain.
     """
-    _seed_executing_task(behaviour, params_stub, is_offchain=is_offchain, req_id=1401)
-    body = json.dumps({"prompt": REQUEST_TEXT, "tool": "mytool"})
-    behaviour._executing_task["data"] = b"raw-pointer"
-    if is_offchain:
-        behaviour._executing_task["ipfs_data"] = body
-    shared_state[beh_mod.IN_MEMORY_REQUESTS] = {"1401": body}
+    _seed_executing_task(behaviour, params_stub, is_offchain=True)
     params_stub.use_offchain = True
+    body = json.dumps({"prompt": REQUEST_TEXT, "tool": "mytool"})
+    handler = MechHttpHandler(name="http", skill_context=handler_context)
+    monkeypatch.setattr(handler, "start_prometheus_server", MagicMock())
+    handler.setup()
+    sender = "0x" + "01" * 20
+    handler._enqueue_offchain_request(
+        request_id="1401",
+        ipfs_hash="0x" + "ab" * 32,
+        request_delivery_rate=1,
+        data={"sender": sender, "nonce": 0, "ipfs_data": body},
+        sender_checksum=sender,
+        wire_nonce=0,
+    )
+    task = shared_state[beh_mod.PENDING_TASKS].pop()
+    assert REQUEST_TEXT in str(task)
+    behaviour._executing_task = {**task, "tool": "mytool"}
     for metric_call in ("set_gauge", "inc_counter", "observe_histogram"):
         monkeypatch.setattr(behaviour.mech_metrics, metric_call, MagicMock())
+
     deliver_msg, _, transaction, callback, keychain = _make_success_result()
     result = (deliver_msg, REQUEST_TEXT, transaction, callback, keychain)
-    stored: List[Any] = []
-    monkeypatch.setattr(behaviour, "send_message", lambda *a, **k: stored.append(a[2]))
-
     behaviour._handle_done_task(task_result=result)
-    for on_stored in stored:
-        on_stored(SimpleNamespace(ipfs_hash=SAMPLE_STORED_CID), None)
 
     (done,) = shared_state[beh_mod.DONE_TASKS]
-    assert done["request_id"] == 1401
     assert REQUEST_TEXT not in json.dumps(done)
-    event = shared_state[beh_mod.PREDICT_API_EVENTS]["1401"]["event"]
+    (event,) = shared_state[beh_mod.PREDICT_API_EVENTS].values()
     assert REQUEST_TEXT in json.dumps(event)
 
 
@@ -3758,7 +3764,6 @@ def _call_handle_done_task(
 
 
 REQUEST_TEXT = "will the request text reach consensus"
-SAMPLE_STORED_CID = "QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn"
 
 
 def _make_success_result() -> Tuple[str, str, Dict, SimpleNamespace, object]:
