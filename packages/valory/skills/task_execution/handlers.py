@@ -3029,6 +3029,7 @@ class MechHttpHandler(AbstractResponseHandler):
         enqueue_data = {
             **data,
             RequestKey.NONCE.value: request_nonce,
+            RequestKey.DELIVERY_RATE.value: request_delivery_rate,
             RequestKey.SENDER.value: sender_checksum,
         }
 

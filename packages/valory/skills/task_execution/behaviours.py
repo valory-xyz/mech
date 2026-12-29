@@ -205,6 +205,9 @@ IPFS_MAX_TASK_BYTES = 1_048_576  # 1MB cap on attacker-controlled task payload
 # Cap on the ``prompt`` field of a predict-api event. Independent of the
 # ``max_prompt_bytes`` param, which bounds the prompt a request may carry.
 MAX_EVENT_PROMPT_BYTES = 100_000
+# Longest ``tool`` and ``model`` names accepted in the request metadata.
+MAX_TOOL_CHARS = 256
+MAX_MODEL_CHARS = 256
 # Wire field selecting the settlement path. Explicit-nonce tasks never touch
 # the sequential accepted/settling nonce sets: their replay protection is the
 # marketplace's per-request-id record, not the shared counter.
@@ -2108,6 +2111,28 @@ class TaskExecutionBehaviour(SimpleBehaviour):
             self._fail_as_client_fault(
                 f"prompt is {prompt_bytes} bytes, over the {max_prompt_bytes} "
                 "byte limit"
+            )
+            return
+
+        if len(task_data["tool"]) > MAX_TOOL_CHARS:
+            self.context.logger.warning(
+                f"Invalid tool field for request {req_id}. Skipping request."
+            )
+            self._fail_as_client_fault(
+                f"tool must be a string of at most {MAX_TOOL_CHARS} characters"
+            )
+            return
+
+        # ``None`` counts as no model named.
+        model = task_data.get("model")
+        if model is not None and (
+            not isinstance(model, str) or len(model) > MAX_MODEL_CHARS
+        ):
+            self.context.logger.warning(
+                f"Invalid model field for request {req_id}. Skipping request."
+            )
+            self._fail_as_client_fault(
+                f"model must be a string of at most {MAX_MODEL_CHARS} characters"
             )
             return
 
