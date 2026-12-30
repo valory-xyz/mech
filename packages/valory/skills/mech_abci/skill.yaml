@@ -32,8 +32,8 @@ skills:
 - valory/delivery_rate_abci:0.1.0:bafybeic4wocghv2hraf7nucbgmdby6onqa62qyapfx6q5w5qxwa5luskta
 - valory/registration_abci:0.1.0:bafybeighv2nsflckd2yn5vbi7r2jquv3przolw6ghqkpklbgby3gtmgohm
 - valory/reset_pause_abci:0.1.0:bafybeiabponbevtbzdwppwf2trf6fve7ru2qyrbfxzjo3y5gipo4ylpxiq
-- valory/task_execution:0.1.0:bafybeihnrqjpj6rnutqemcw3r3cq2cb3k6mqqo7hqx2obqh4jzou4wz6te
-- valory/task_submission_abci:0.1.0:bafybeiax5i7zx52qbykbuecsqnzbrcow2tnvslim6jdqksqzwqsbgflhcy
+- valory/task_execution:0.1.0:bafybeiduax7vkutmlmrhr7pgwhfci4qs6ev3kdfapxhgrscj2levdmfl4a
+- valory/task_submission_abci:0.1.0:bafybeiffh23llfa2tl7mch5vh4wcjpy4httf2j3z5sutj7m2pbqamir66y
 - valory/termination_abci:0.1.0:bafybeifqg3ourob3lyx7j3okqbsb5mi6lgqx2jyygfbgevlggpi2itd5vm
 - valory/transaction_settlement_abci:0.1.0:bafybeiamnm26osevzjawbjx3rabeibnbkptdckadlucz6ef5u4jtgtlzc4
 behaviours:

@@ -5667,6 +5667,81 @@ def test_offchain_metadata_over_block_after_json_escaping_is_refused(
     )
 
 
+def _nested_metadata(levels: int) -> str:
+    """Serialise runnable metadata whose deepest value sits ``levels`` deep.
+
+    :param levels: total nesting, counting the metadata object itself.
+    :return: the ``ipfs_data`` JSON string.
+    """
+    inner = levels - 1
+    return (
+        '{"prompt": "hi", "tool": "some-tool", "extra": '
+        + "[" * inner
+        + "]" * inner
+        + "}"
+    )
+
+
+def test_offchain_metadata_nested_over_bound_is_refused_at_accept_uncharged(
+    handler_context: Any, http_dialogue: Any, monkeypatch: Any
+) -> None:
+    """Metadata nested past the bound is refused before queueing or charging.
+
+    :param handler_context: pytest fixture, mech HTTP handler test context.
+    :param http_dialogue: pytest fixture, HTTP dialogue stub.
+    :param monkeypatch: pytest fixture, per-test monkeypatch helper.
+    """
+    resp, balance_check = _post_prompt(
+        handler_context,
+        http_dialogue,
+        monkeypatch,
+        _nested_metadata(hmod.MAX_METADATA_NESTING + 1),
+        "9104",
+    )
+    _assert_refused_unqueued_and_uncharged(
+        handler_context, resp, balance_check, hmod.METADATA_NESTING_OVER_LIMIT
+    )
+
+
+@pytest.mark.parametrize(
+    "ipfs_data",
+    [
+        pytest.param(_nested_metadata(hmod.MAX_METADATA_NESTING), id="at_bound"),
+        pytest.param(_prompt_metadata("[{" * 1_000), id="brackets_in_prompt"),
+    ],
+)
+def test_offchain_metadata_within_nesting_bound_is_accepted_and_queued(
+    handler_context: Any, http_dialogue: Any, monkeypatch: Any, ipfs_data: str
+) -> None:
+    """Metadata within the nesting bound is accepted, whatever its prompt holds.
+
+    :param handler_context: pytest fixture, mech HTTP handler test context.
+    :param http_dialogue: pytest fixture, HTTP dialogue stub.
+    :param monkeypatch: pytest fixture, per-test monkeypatch helper.
+    :param ipfs_data: the request metadata.
+    """
+    resp, _ = _post_prompt(
+        handler_context, http_dialogue, monkeypatch, ipfs_data, "9105"
+    )
+    assert resp.status_code == HttpCode.OK_CODE.value
+    assert len(handler_context.shared_state["pending_tasks"]) == 1
+
+
+@pytest.mark.parametrize("reader", [hmod.requested_tool, hmod.requested_prompt])
+def test_metadata_readers_treat_parser_recursion_as_unnamed(
+    monkeypatch: Any, reader: Any
+) -> None:
+    """A field is unnamed when the parser runs out of recursion.
+
+    :param monkeypatch: pytest fixture, per-test monkeypatch helper.
+    :param reader: the metadata field reader.
+    """
+    ipfs_data = _prompt_metadata("hi")
+    assert reader(ipfs_data) is not None
+    monkeypatch.setattr(json, "loads", MagicMock(side_effect=RecursionError))
+    assert reader(ipfs_data) is None
+
+
 def test_requested_prompt_returns_none_without_a_string_prompt() -> None:
     """Metadata without a string prompt yields None, leaving it to the execution check."""
     assert hmod.requested_prompt('{"prompt": "hi"}') == "hi"

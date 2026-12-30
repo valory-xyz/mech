@@ -93,6 +93,9 @@ from packages.valory.skills.task_execution.utils.ipfs import (
 )
 from packages.valory.skills.task_execution.utils.local_cid import compute_cidv1
 from packages.valory.skills.task_execution.utils.request_id import to_request_id_bytes32
+from packages.valory.skills.task_execution.utils.request_metadata import (
+    load_request_metadata,
+)
 from packages.valory.skills.task_execution.utils.task import AnyToolAsTask, ToolError
 
 PENDING_TASKS = "pending_tasks"
@@ -2078,8 +2081,10 @@ class TaskExecutionBehaviour(SimpleBehaviour):
             return
 
         try:
-            task_data = [json.loads(content) for content in message.files.values()][0]
-        except (json.JSONDecodeError, IndexError, TypeError, UnicodeDecodeError) as e:
+            task_data = [
+                load_request_metadata(content) for content in message.files.values()
+            ][0]
+        except (ValueError, IndexError, TypeError) as e:
             self.context.logger.warning(
                 f"Malformed IPFS content for request {req_id}: {e}. "
                 f"Skipping request."
@@ -2879,7 +2884,9 @@ class TaskExecutionBehaviour(SimpleBehaviour):
                 request_data_raw = ""
         if isinstance(request_data_raw, str):
             try:
-                request_data = json.loads(request_data_raw) if request_data_raw else {}
+                request_data = (
+                    load_request_metadata(request_data_raw) if request_data_raw else {}
+                )
                 if not isinstance(request_data, dict):
                     request_data = {"raw": request_data_raw}
             except (ValueError, TypeError):
