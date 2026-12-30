@@ -4557,6 +4557,40 @@ def test_build_predict_api_event_survives_parser_recursion(
     assert build()["request"]["prompt"] != "hi"
 
 
+@pytest.mark.parametrize("field", ["prompt", "tool", "model"])
+def test_onchain_metadata_without_utf8_encoding_is_skipped(
+    behaviour: Any, params_stub: Any, monkeypatch: Any, field: str
+) -> None:
+    """An on-chain request UTF-8 cannot encode is skipped, not prepared."""
+    _seed_executing_task(behaviour, params_stub, is_offchain=False, req_id=59)
+    prepared = MagicMock()
+    monkeypatch.setattr(behaviour, "_prepare_task", prepared)
+    metadata = {"prompt": "hi", "tool": "mytool", field: "\ud800"}
+
+    behaviour._handle_get_task(
+        SimpleNamespace(files={"metadata.json": json.dumps(metadata)}), MagicMock()
+    )
+
+    prepared.assert_not_called()
+    assert behaviour._invalid_request is True
+
+
+def test_build_predict_api_event_handles_metadata_without_utf8_encoding(
+    behaviour: Any, shared_state: Dict[str, Any]
+) -> None:
+    """The event of a refused request is built and encodes as UTF-8."""
+    done_task, executing_task = _predict_api_event_setup(
+        behaviour, shared_state, {"prompt": "\ud800", "tool": SAMPLE_TOOL}
+    )
+
+    event = behaviour._build_predict_api_event(
+        done_task=done_task, cid="bafy-cid", executing_task=executing_task
+    )
+
+    assert event["request"]["prompt"] == "[unparseable payload]"
+    json.dumps(event, ensure_ascii=False).encode("utf-8")
+
+
 def test_build_predict_api_event_prompt_cap_is_independent_of_request_bound(
     behaviour: Any,
     params_stub: Any,
@@ -6913,6 +6947,10 @@ MALFORMED_CAP = 100
             "request metadata is not valid JSON",
         ),
         (
+            json.dumps({"prompt": "\ud800", "tool": "mytool"}),
+            "request metadata is not valid JSON",
+        ),
+        (
             json.dumps(["prompt", "tool"]),
             "request metadata must be a JSON object with string 'prompt' and "
             "'tool' fields",
@@ -6941,6 +6979,7 @@ MALFORMED_CAP = 100
     ids=[
         "not_json",
         "nested_over_bound",
+        "prompt_without_utf8_encoding",
         "not_an_object",
         "no_tool",
         "prompt_not_a_string",

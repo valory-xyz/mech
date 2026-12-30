@@ -28,7 +28,9 @@ import pytest
 from packages.valory.skills.task_execution.utils import request_metadata
 from packages.valory.skills.task_execution.utils.request_metadata import (
     MAX_METADATA_NESTING,
+    MetadataEncodingError,
     exceeds_metadata_nesting,
+    is_metadata_encodable,
     load_request_metadata,
 )
 
@@ -129,6 +131,58 @@ def test_load_request_metadata_rejects_malformed_content(
     """
     with pytest.raises(error):
         load_request_metadata(content)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param('{"prompt": "\\ud800"}', id="prompt"),
+        pytest.param('{"prompt": "hi", "tool": "a\\udfff"}', id="tool"),
+        pytest.param('{"prompt": "hi", "model": "\\udc00b"}', id="model"),
+        pytest.param('{"\\ud800": 1}', id="key"),
+        pytest.param('{"extra": [{"a": "\\ud800"}]}', id="nested"),
+        pytest.param('{"prompt": "\\ude00\\ud83d"}', id="pair_reversed"),
+    ],
+)
+def test_metadata_without_a_utf8_encoding_is_refused(content: str) -> None:
+    """Text with no UTF-8 encoding is refused wherever it sits.
+
+    :param content: well-formed JSON holding an unpaired surrogate.
+    """
+    json.loads(content)
+    with pytest.raises(MetadataEncodingError):
+        load_request_metadata(content)
+    with pytest.raises(MetadataEncodingError):
+        load_request_metadata(content.encode("utf-8"))
+    assert is_metadata_encodable(content) is False
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param('{"prompt": "\\ud83d\\ude00"}', id="escaped_pair"),
+        pytest.param('{"prompt": "\U0001f600 é"}', id="literal"),
+        pytest.param('{"prompt": "\\\\ud800"}', id="escaped_backslash"),
+    ],
+)
+def test_metadata_with_a_utf8_encoding_is_parsed(content: str) -> None:
+    """Emoji and text that only looks like an escape are kept as sent.
+
+    :param content: the metadata JSON.
+    """
+    assert load_request_metadata(content) == json.loads(content)
+    assert is_metadata_encodable(content) is True
+
+
+@pytest.mark.parametrize("content", ["not json", "[" * ONE_OVER, ""])
+def test_is_metadata_encodable_leaves_unparseable_text_to_execution(
+    content: str,
+) -> None:
+    """Text that does not parse is not reported as an encoding problem.
+
+    :param content: the malformed metadata.
+    """
+    assert is_metadata_encodable(content) is True
 
 
 def test_load_request_metadata_reports_parser_recursion_as_invalid(

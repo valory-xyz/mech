@@ -21,7 +21,8 @@
 """Bounded parsing of request metadata JSON.
 
 Pure functions. No I/O. Every parse of requester-supplied metadata goes
-through ``load_request_metadata`` so the nesting bound holds at each of them.
+through ``load_request_metadata`` so the nesting bound and the UTF-8 check hold
+at each of them.
 """
 
 import json
@@ -37,6 +38,10 @@ MAX_METADATA_NESTING = 100
 _STRING_OR_BRACKET = re.compile(
     r'"[^"\\]*(?:\\.[^"\\]*)*(?:"|\\?\Z)|[\[\]{}]', re.DOTALL
 )
+
+
+class MetadataEncodingError(ValueError):
+    """Request metadata holds text that has no UTF-8 encoding."""
 
 
 def exceeds_metadata_nesting(text: str) -> bool:
@@ -60,10 +65,11 @@ def exceeds_metadata_nesting(text: str) -> bool:
 
 
 def load_request_metadata(content: Union[str, bytes, bytearray]) -> Any:
-    """Parse request metadata whose nesting is within the bound.
+    """Parse request metadata that is within the bound and encodable as UTF-8.
 
     :param content: the metadata JSON, as text or encoded bytes.
-    :return: the parsed value.
+    :return: the parsed value, whose every key and string encodes as UTF-8.
+    :raises MetadataEncodingError: when a key or string has no UTF-8 encoding.
     :raises TypeError: when the content is neither text nor bytes.
     :raises ValueError: when the content is not valid JSON or nests too deeply.
     """
@@ -74,6 +80,28 @@ def load_request_metadata(content: Union[str, bytes, bytearray]) -> Any:
     if exceeds_metadata_nesting(content):
         raise ValueError(f"nested deeper than {MAX_METADATA_NESTING} levels")
     try:
-        return json.loads(content)
+        parsed = json.loads(content)
+        json.dumps(parsed, ensure_ascii=False).encode("utf-8")
     except RecursionError as e:
         raise ValueError("nested too deeply to parse") from e
+    except UnicodeEncodeError as e:
+        raise MetadataEncodingError("text is not encodable as UTF-8") from e
+    return parsed
+
+
+def is_metadata_encodable(content: str) -> bool:
+    """Return False iff the metadata parses but holds text UTF-8 cannot encode.
+
+    Metadata that does not parse at all returns True; the execution check
+    refuses it.
+
+    :param content: the metadata JSON text.
+    :return: whether the parsed keys and strings all encode as UTF-8.
+    """
+    try:
+        load_request_metadata(content)
+    except MetadataEncodingError:
+        return False
+    except ValueError:
+        return True
+    return True

@@ -5742,6 +5742,26 @@ def test_metadata_readers_treat_parser_recursion_as_unnamed(
     assert reader(ipfs_data) is None
 
 
+@pytest.mark.parametrize("field", ["prompt", "tool", "model"])
+def test_offchain_metadata_without_utf8_encoding_is_refused_at_accept_uncharged(
+    handler_context: Any, http_dialogue: Any, monkeypatch: Any, field: str
+) -> None:
+    """Metadata UTF-8 cannot encode is refused before queueing or charging.
+
+    :param handler_context: pytest fixture, mech HTTP handler test context.
+    :param http_dialogue: pytest fixture, HTTP dialogue stub.
+    :param monkeypatch: pytest fixture, per-test monkeypatch helper.
+    :param field: the metadata field holding the text.
+    """
+    metadata = {"prompt": "hi", "tool": "some-tool", field: "\ud800"}
+    resp, balance_check = _post_prompt(
+        handler_context, http_dialogue, monkeypatch, json.dumps(metadata), "9106"
+    )
+    _assert_refused_unqueued_and_uncharged(
+        handler_context, resp, balance_check, hmod.METADATA_NOT_UTF8
+    )
+
+
 def test_requested_prompt_returns_none_without_a_string_prompt() -> None:
     """Metadata without a string prompt yields None, leaving it to the execution check."""
     assert hmod.requested_prompt('{"prompt": "hi"}') == "hi"

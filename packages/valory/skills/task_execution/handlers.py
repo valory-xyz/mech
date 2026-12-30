@@ -103,6 +103,7 @@ from packages.valory.skills.task_execution.utils.request_id import (
 from packages.valory.skills.task_execution.utils.request_metadata import (
     MAX_METADATA_NESTING,
     exceeds_metadata_nesting,
+    is_metadata_encodable,
     load_request_metadata,
 )
 
@@ -487,6 +488,9 @@ PROMPT_OVER_LIMIT = "prompt exceeds the mech's max_prompt_bytes bound"
 METADATA_NESTING_OVER_LIMIT = (
     f"ipfs_data nests deeper than {MAX_METADATA_NESTING} levels"
 )
+
+# Rejection reason for metadata holding text that has no UTF-8 encoding.
+METADATA_NOT_UTF8 = "ipfs_data holds text that is not encodable as UTF-8"
 
 # Single-block CID bound (256 KiB). Mirrors ``local_cid._MAX_BLOCK_BYTES``
 # and is used to range-check ``ipfs_data`` before ``compute_cidv1`` is
@@ -2854,6 +2858,22 @@ class MechHttpHandler(AbstractResponseHandler):
                 http_dialogue,
                 request_id,
                 reason=METADATA_NESTING_OVER_LIMIT,
+                status_code=HttpCode.BAD_REQUEST_CODE.value,
+                status_text="Bad request",
+                outcome=REQUEST_OUTCOME_PAYLOAD_REJECTED,
+            )
+            return
+
+        if not is_metadata_encodable(data.get(RequestKey.IPFS_DATA.value, "")):
+            self.context.logger.info(
+                "Offchain request %s refused: metadata is not encodable as UTF-8.",
+                request_id,
+            )
+            self._send_rejection_response(
+                http_msg,
+                http_dialogue,
+                request_id,
+                reason=METADATA_NOT_UTF8,
                 status_code=HttpCode.BAD_REQUEST_CODE.value,
                 status_text="Bad request",
                 outcome=REQUEST_OUTCOME_PAYLOAD_REJECTED,
