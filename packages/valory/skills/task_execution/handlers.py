@@ -100,6 +100,12 @@ from packages.valory.skills.task_execution.utils.request_id import (
     recover_eoa_signer,
     to_request_id_bytes32,
 )
+from packages.valory.skills.task_execution.utils.request_metadata import (
+    MAX_METADATA_NESTING,
+    exceeds_metadata_nesting,
+    is_metadata_encodable,
+    load_request_metadata,
+)
 
 PENDING_TASKS = "pending_tasks"
 DONE_TASKS = "ready_tasks"
@@ -478,6 +484,14 @@ IPFS_DATA_OVERSIZE = "ipfs_data exceeds the single-block CID bound"
 # ``max_prompt_bytes`` param. The response also names the bound.
 PROMPT_OVER_LIMIT = "prompt exceeds the mech's max_prompt_bytes bound"
 
+# Rejection reason for metadata nested deeper than ``MAX_METADATA_NESTING``.
+METADATA_NESTING_OVER_LIMIT = (
+    f"ipfs_data nests deeper than {MAX_METADATA_NESTING} levels"
+)
+
+# Rejection reason for metadata holding text that has no UTF-8 encoding.
+METADATA_NOT_UTF8 = "ipfs_data holds text that is not encodable as UTF-8"
+
 # Single-block CID bound (256 KiB). Mirrors ``local_cid._MAX_BLOCK_BYTES``
 # and is used to range-check ``ipfs_data`` before ``compute_cidv1`` is
 # called so an oversize body surfaces as ``IPFS_DATA_OVERSIZE`` (accept
@@ -573,7 +587,7 @@ def requested_tool(ipfs_data: str) -> Optional[str]:
     :return: the tool name, or None when the metadata names no tool.
     """
     try:
-        parsed = json.loads(ipfs_data)
+        parsed = load_request_metadata(ipfs_data)
     except (TypeError, ValueError):
         return None
     tool = parsed.get("tool") if isinstance(parsed, dict) else None
@@ -587,7 +601,7 @@ def requested_prompt(ipfs_data: str) -> Optional[str]:
     :return: the prompt, or None when the metadata carries no string prompt.
     """
     try:
-        parsed = json.loads(ipfs_data)
+        parsed = load_request_metadata(ipfs_data)
     except (TypeError, ValueError):
         return None
     prompt = parsed.get("prompt") if isinstance(parsed, dict) else None
@@ -2827,6 +2841,39 @@ class MechHttpHandler(AbstractResponseHandler):
                 http_dialogue,
                 request_id,
                 reason=cid_reject_reason,
+                status_code=HttpCode.BAD_REQUEST_CODE.value,
+                status_text="Bad request",
+                outcome=REQUEST_OUTCOME_PAYLOAD_REJECTED,
+            )
+            return
+
+        if exceeds_metadata_nesting(data.get(RequestKey.IPFS_DATA.value, "")):
+            self.context.logger.info(
+                "Offchain request %s refused: metadata nests deeper than %d levels.",
+                request_id,
+                MAX_METADATA_NESTING,
+            )
+            self._send_rejection_response(
+                http_msg,
+                http_dialogue,
+                request_id,
+                reason=METADATA_NESTING_OVER_LIMIT,
+                status_code=HttpCode.BAD_REQUEST_CODE.value,
+                status_text="Bad request",
+                outcome=REQUEST_OUTCOME_PAYLOAD_REJECTED,
+            )
+            return
+
+        if not is_metadata_encodable(data.get(RequestKey.IPFS_DATA.value, "")):
+            self.context.logger.info(
+                "Offchain request %s refused: metadata is not encodable as UTF-8.",
+                request_id,
+            )
+            self._send_rejection_response(
+                http_msg,
+                http_dialogue,
+                request_id,
+                reason=METADATA_NOT_UTF8,
                 status_code=HttpCode.BAD_REQUEST_CODE.value,
                 status_text="Bad request",
                 outcome=REQUEST_OUTCOME_PAYLOAD_REJECTED,

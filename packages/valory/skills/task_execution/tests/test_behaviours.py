@@ -47,6 +47,9 @@ from packages.valory.skills.task_execution.tests.test_handlers import (
 from packages.valory.skills.task_execution.utils.request_id import (
     to_request_id_bytes32,
 )
+from packages.valory.skills.task_execution.utils.request_metadata import (
+    MAX_METADATA_NESTING,
+)
 from packages.valory.skills.task_execution.utils.task import ToolError
 
 
@@ -4535,6 +4538,59 @@ def test_handle_get_task_skips_prompt_over_configured_bound(
     )
 
 
+def test_build_predict_api_event_survives_parser_recursion(
+    behaviour: Any, shared_state: Dict[str, Any], monkeypatch: Any
+) -> None:
+    """The event is still built when the request text cannot be parsed."""
+    done_task, executing_task = _predict_api_event_setup(
+        behaviour, shared_state, {"prompt": "hi", "tool": SAMPLE_TOOL}
+    )
+    build = functools.partial(
+        behaviour._build_predict_api_event,
+        done_task=done_task,
+        cid="bafy-cid",
+        executing_task=executing_task,
+    )
+    assert build()["request"]["prompt"] == "hi"
+
+    monkeypatch.setattr(json, "loads", MagicMock(side_effect=RecursionError))
+    assert build()["request"]["prompt"] != "hi"
+
+
+@pytest.mark.parametrize("field", ["prompt", "tool", "model"])
+def test_onchain_metadata_without_utf8_encoding_is_skipped(
+    behaviour: Any, params_stub: Any, monkeypatch: Any, field: str
+) -> None:
+    """An on-chain request UTF-8 cannot encode is skipped, not prepared."""
+    _seed_executing_task(behaviour, params_stub, is_offchain=False, req_id=59)
+    prepared = MagicMock()
+    monkeypatch.setattr(behaviour, "_prepare_task", prepared)
+    metadata = {"prompt": "hi", "tool": "mytool", field: "\ud800"}
+
+    behaviour._handle_get_task(
+        SimpleNamespace(files={"metadata.json": json.dumps(metadata)}), MagicMock()
+    )
+
+    prepared.assert_not_called()
+    assert behaviour._invalid_request is True
+
+
+def test_build_predict_api_event_handles_metadata_without_utf8_encoding(
+    behaviour: Any, shared_state: Dict[str, Any]
+) -> None:
+    """The event of a refused request is built and encodes as UTF-8."""
+    done_task, executing_task = _predict_api_event_setup(
+        behaviour, shared_state, {"prompt": "\ud800", "tool": SAMPLE_TOOL}
+    )
+
+    event = behaviour._build_predict_api_event(
+        done_task=done_task, cid="bafy-cid", executing_task=executing_task
+    )
+
+    assert event["request"]["prompt"] == "[unparseable payload]"
+    json.dumps(event, ensure_ascii=False).encode("utf-8")
+
+
 def test_build_predict_api_event_prompt_cap_is_independent_of_request_bound(
     behaviour: Any,
     params_stub: Any,
@@ -6887,6 +6943,14 @@ MALFORMED_CAP = 100
     [
         ("{not json", "request metadata is not valid JSON"),
         (
+            "[" * (MAX_METADATA_NESTING + 1) + "]" * (MAX_METADATA_NESTING + 1),
+            "request metadata is not valid JSON",
+        ),
+        (
+            json.dumps({"prompt": "\ud800", "tool": "mytool"}),
+            "request metadata is not valid JSON",
+        ),
+        (
             json.dumps(["prompt", "tool"]),
             "request metadata must be a JSON object with string 'prompt' and "
             "'tool' fields",
@@ -6914,6 +6978,8 @@ MALFORMED_CAP = 100
     ],
     ids=[
         "not_json",
+        "nested_over_bound",
+        "prompt_without_utf8_encoding",
         "not_an_object",
         "no_tool",
         "prompt_not_a_string",
@@ -6964,6 +7030,26 @@ def test_offchain_malformed_request_is_skipped_and_charged_the_signed_cap(
         "delivery_rate": MALFORMED_CAP,
     }
     assert shared_state[beh_mod.DONE_TASKS][0]["actual_delivery_rate"] == MALFORMED_CAP
+
+
+def test_get_task_treats_parser_recursion_as_invalid_metadata(
+    behaviour: Any, params_stub: Any, monkeypatch: Any
+) -> None:
+    """A request is a client fault when the parser runs out of recursion."""
+    _seed_executing_task(behaviour, params_stub, is_offchain=True, req_id=58)
+    prepared = MagicMock()
+    monkeypatch.setattr(behaviour, "_prepare_task", prepared)
+    monkeypatch.setattr(json, "loads", MagicMock(side_effect=RecursionError))
+
+    behaviour._handle_get_task(
+        SimpleNamespace(files={"metadata.json": '{"prompt": "hi", "tool": "t"}'}),
+        MagicMock(),
+    )
+
+    prepared.assert_not_called()
+    assert behaviour._invalid_request is True
+    assert behaviour._client_fault is not None
+    assert behaviour._client_fault[0] == "request metadata is not valid JSON"
 
 
 def test_offchain_well_formed_request_is_prepared_not_failed(

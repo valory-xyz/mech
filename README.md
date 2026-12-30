@@ -279,8 +279,6 @@ To perform mech requests from your AI agent, use the [mech_interact_abci skill](
 
 - After the interaction finishes, the responses will be inside [`synchronized_data.mech_responses`](https://github.com/valory-xyz/IEKit/blob/main/packages/valory/skills/twitter_scoring_abci/behaviours.py#L903)
 
-For a complete list of required changes, [use this PR as reference](https://github.com/valory-xyz/market-creator/pull/91).
-
 ## Build your own
 
 You can create and mint your own AI Mech that handles requests for tasks that you can define.
